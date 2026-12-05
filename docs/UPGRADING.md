@@ -50,7 +50,7 @@ cd $NAS_STACK_DIR && git pull
 ./scripts/configure-apps.sh --only radarr
 ```
 
-To add it by hand, follow [Radarr step 13](APP-CONFIG.md#45-radarr-movies). Films you already have as a 4K remux now score `-1000`, but nothing replaces them on its own: every encode ranks below Remux-2160p, and a lower quality is never an upgrade. To swap one, open the film's interactive search and grab a 4K encode; Radarr replaces the file on import. If your players are on gigabit and you want remuxes, set the format's score to `0` in the profile. The script puts it back to `-1000` on its next run, so drop the step from your copy.
+To add it by hand, follow [Radarr step 13](APP-CONFIG.md#45-radarr-movies). Films you already have as a 4K remux now score `-1000`, but nothing replaces them on its own: every encode ranks below Remux-2160p, and a lower quality is never an upgrade. To swap one, grab a 4K encode from the film's interactive search. Radarr then refuses to import it ("Not an upgrade for existing movie file"), for the same reason, so import it from Activity → Queue with **Manual Import**. That replaces the remux and deletes it, to the recycle bin if one is set in Settings → Media Management, otherwise for good. If your players are on gigabit and you want remuxes, set the format's score to `0` in the profile. The script puts it back to `-1000` on its next run, so drop the step from your copy.
 
 ### v1.19.0 → v1.20.0
 
