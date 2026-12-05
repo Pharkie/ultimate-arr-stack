@@ -40,6 +40,18 @@ docker compose -f docker-compose.arr-stack.yml up -d  # Restarts containers with
 
 When upgrading across versions, check below for any action required.
 
+### v1.20.0 → Unreleased
+
+`configure-apps.sh` now adds a `Remux 2160p` custom format to Radarr and scores it `-1000` in every profile, so Radarr no longer downloads 4K remuxes. A 4K remux averages 40 to 95 Mbps, more than a player on a 10/100 port (a Fire TV Cube 3rd gen) can stream, and about half keep Dolby Vision Profile 7, which Jellyfin transcodes to SDR for its Android TV client. Nothing to recreate:
+
+```bash
+cd $NAS_STACK_DIR && git pull
+./scripts/configure-apps.sh --only radarr --dry-run
+./scripts/configure-apps.sh --only radarr
+```
+
+To add it by hand, follow [Radarr step 13](APP-CONFIG.md#45-radarr-movies). Films you already have as a 4K remux now score `-1000`, but nothing replaces them on its own: every encode ranks below Remux-2160p, and a lower quality is never an upgrade. To swap one, open the film's interactive search and grab a 4K encode; Radarr replaces the file on import. If your players are on gigabit and you want remuxes, set the format's score to `0` in the profile. The script puts it back to `-1000` on its next run, so drop the step from your copy.
+
 ### v1.19.0 → v1.20.0
 
 `configure-apps.sh` now adds the `Foreign dub first` custom format to Sonarr as well as Radarr, scored `-1000` in every profile. A release of a show that names a dub before English (`ITA.ENG`, `ita-eng`) or is marked `DUAL` is now refused, even when it has a Dolby Vision 8.1 picture. Nothing to recreate:

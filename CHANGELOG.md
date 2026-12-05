@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Radarr no longer downloads 4K remuxes.** A Fire TV Cube 3rd gen has a 10/100 Ethernet port, and Kodi on it stalled on them. On one install the 25 4K remuxes averaged 43 to 95 Mbps (median 62), against a median of 21 Mbps for its 4K Blu-ray encodes, and 12 of them also kept the disc's Dolby Vision Profile 7, which the Jellyfin Android TV client can't play, so Jellyfin transcoded them to SDR. Radarr ranks quality before score, and Remux-2160p ranks above Bluray-2160p, so a remux beat every encode whatever the custom formats said. A new `Remux 2160p` custom format (resolution 2160p and quality modifier Remux, both required) is scored `-1000` in every Radarr profile, so with the minimum score at `0` a 4K remux is refused and the best 4K encode is taken instead. 1080p remuxes and Sonarr are unchanged. Existing installs: see `docs/UPGRADING.md`.
+
 ## [1.20.0] - 2026-11-16
 
 Sonarr now refuses releases that put a dub ahead of English, as Radarr already did, so a newly grabbed episode no longer starts in Turkish or Italian.
