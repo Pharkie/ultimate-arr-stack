@@ -761,6 +761,57 @@ print(dv81[2], remux["fields"][0]["value"] == sys.argv[3], remux["required"], re
 500 True True True"
 }
 
+# ---- Remux 2160p (Radarr) ---------------------------------------------------
+
+# Radarr ranks quality before score, so only a score below minFormatScore (0)
+# keeps a Remux-2160p from beating every 4K encode. Both conditions must be
+# Required, or a 1080p remux or any 2160p release would match.
+@test "configure_arr_service refuses 4K remuxes in Radarr at -1000, by resolution AND remux, and leaves Sonarr alone" {
+    wait_for_service() { return 0; }
+    api_get() { echo '[]'; }
+    api_post() { echo '{}'; }
+    api_put() { return 0; }
+    ensure_cutoff_format_score() { :; }
+    ensure_propers_not_preferred() { :; }
+    ensure_custom_format() { printf '%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "$6" >> "$CALLS"; }
+    NAS_IP=x SABNZBD_RUNNING=false
+    run configure_arr_service Sonarr 8989 k /data/media/tv tv renameEpisodes "" "{}"
+    run configure_arr_service Radarr 7878 k /data/media/movies movies renameMovies "" "{}"
+    run python3 -c '
+import json, sys
+rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1])]
+hits = [r for r in rows if r[1] == "Remux 2160p"]
+print([r[0] for r in hits])
+for svc, name, score, specs in hits:
+    print(score, sorted((s["implementation"], s["fields"][0]["value"], s["required"], s["negate"]) for s in json.loads(specs)))
+' "$CALLS"
+    assert_output "['Radarr']
+-1000 [('QualityModifierSpecification', 5, True, False), ('ResolutionSpecification', 2160, True, False)]"
+}
+
+@test "Remux 2160p: the live format as Radarr returns it (numeric values, extra keys) is a skip and no write" {
+    # Select-type conditions come back with an int value and the API's extra
+    # keys. Read as different, the format would be rewritten on every run.
+    api_get() {
+        case "$1" in
+            */api/v3/customformat) echo '[{"id": 9, "name": "Remux 2160p", "includeCustomFormatWhenRenaming": false, "specifications": [
+                {"name": "Remux", "implementation": "QualityModifierSpecification", "implementationName": "Quality Modifier", "negate": false, "required": true, "fields": [{"order": 0, "name": "value", "label": "Quality Modifier", "value": 5, "type": "select", "advanced": false}]},
+                {"name": "2160p", "implementation": "ResolutionSpecification", "implementationName": "Resolution", "negate": false, "required": true, "fields": [{"order": 0, "name": "value", "label": "Resolution", "value": 2160, "type": "select", "advanced": false}]}]}]' ;;
+            */api/v3/qualityprofile) echo '[{"id": 1}]' ;;
+            */api/v3/qualityprofile/1) echo '{"id": 1, "formatItems": [{"format": 9, "name": "Remux 2160p", "score": -1000}]}' ;;
+        esac
+    }
+    api_post() { echo '{}'; }
+    api_put() { printf 'PUT %s %s\n' "$1" "$3" >> "$CALLS"; }
+    # The conditions exactly as configure_arr_service sends them.
+    local specs
+    specs=$(sed -n '/"Remux 2160p" -1000/{n;p;}' "$HELPERS" | sed "s/^ *'//; s/'\$//")
+    [ -n "$specs" ]
+    run ensure_custom_format http://x k Radarr "Remux 2160p" -1000 "$specs"
+    assert_output "  - Radarr: Remux 2160p custom format (already configured)"
+    [ ! -s "$CALLS" ]
+}
+
 # ---- ensure_custom_format: conditions follow the repo -----------------------
 
 # A Sonarr with one custom format (id 7) whose conditions are $LIVE_SPECS, and

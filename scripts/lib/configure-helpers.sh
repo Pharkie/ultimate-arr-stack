@@ -879,6 +879,38 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     ensure_custom_format "$BASE" "$AUTH" "$name" "Foreign dub first" -1000 \
         "[${dub_first}]"
 
+    # --- Custom Format: 4K remux (Radarr) ---
+    #
+    # A Fire TV Cube 3rd gen has a 10/100 Ethernet port, and Kodi on it
+    # stalls on 4K remuxes. In one library the 25 4K remuxes averaged 43 to
+    # 95 Mbps (median 62), with peaks above that, where the median 4K Blu-ray
+    # encode was 21 Mbps. Twelve of the 25 also kept the disc's Dolby Vision
+    # Profile 7, which the Jellyfin Android TV client can't play: Jellyfin
+    # transcodes it and tone-maps the picture to SDR.
+    #
+    # Radarr ranks quality before score, and Remux-2160p ranks above
+    # Bluray-2160p, so a remux beat every encode whatever the formats scored,
+    # and a mild negative score would change nothing. With minFormatScore at
+    # 0 the -1000 refuses them outright, Dolby Vision 8.1 remuxes (+500)
+    # included.
+    #
+    # Unticking Remux-2160p in the profile would refuse them too. A format is
+    # used because it is safe on any profile (Radarr rejects a profile whose
+    # cutoff, or only allowed quality, is no longer allowed), and it is how
+    # this script refuses every other release the client can't play.
+    #
+    # It matches the parsed quality, so a file already on disk from a 4K
+    # remux scores -1000 too. Nothing replaces it on its own: every encode
+    # ranks below Remux-2160p, and a lower quality is never an upgrade. To
+    # swap one, grab an encode from its interactive search.
+    #
+    # Radarr only. Sonarr's Bluray-2160p Remux needs a Source condition in
+    # place of Radarr's Quality Modifier.
+    if [[ "$name" == "Radarr" ]]; then
+        ensure_custom_format "$BASE" "$AUTH" "$name" "Remux 2160p" -1000 \
+            '[{"name":"2160p","implementation":"ResolutionSpecification","negate":false,"required":true,"fields":[{"name":"value","value":2160}]},{"name":"Remux","implementation":"QualityModifierSpecification","negate":false,"required":true,"fields":[{"name":"value","value":5}]}]'
+    fi
+
     # --- Keep upgrading until a file scores as Dolby Vision 8.1 ---
     #
     # The score above only ranks releases at grab time. Profiles are created
