@@ -901,8 +901,10 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     #
     # It matches the parsed quality, so a file already on disk from a 4K
     # remux scores -1000 too. Nothing replaces it on its own: every encode
-    # ranks below Remux-2160p, and a lower quality is never an upgrade. To
-    # swap one, grab an encode from its interactive search.
+    # ranks below Remux-2160p, and a lower quality is never an upgrade. An
+    # encode grabbed from the film's interactive search is refused at import
+    # for the same reason, so it goes in by Manual Import, which replaces
+    # the remux and deletes it.
     #
     # Radarr only. Sonarr's Bluray-2160p Remux needs a Source condition in
     # place of Radarr's Quality Modifier.
