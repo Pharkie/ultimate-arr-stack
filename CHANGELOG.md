@@ -4,8 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **A weekly check opens one GitHub issue when any pin has a newer release.** Renovate is switched off. It opened a PR for each bump, often several a week, each one waiting for a NAS test, and it stopped running without saying so: from 30 November 2026 it opened nothing while 14 images fell behind. `.github/workflows/updates.yml` runs every Monday at 06:17 UTC, and on manual dispatch. `scripts/report-updates.sh` checks every compose image and every SHA-pinned GitHub Action, with the registry lookups the pre-commit hook already used, and `scripts/sync-update-issue.sh` keeps one issue labelled `updates-available` listing what is behind. The issue opens when something falls behind, gets a comment when its list changes (editing an issue notifies nobody), and closes when everything is current. A run that couldn't check (no network, no registry answered, nothing pinned) fails, so GitHub emails the failure, and the issue is left as it was. Nothing is bumped automatically: each bump is still tested on the NAS. Run the report locally with `scripts/report-updates.sh`. 12 bats tests, including each way the check can fail to see.
+
 ### Changed
+- **Fourteen images are on their newest releases.** Radarr 7.0.3 and Prowlarr 3.1.0 are major versions; the others are qBittorrent 5.3.1, SABnzbd 5.2.0, Bazarr 1.6.3, dnscrypt-proxy 2.1.21, Pi-hole 2026.11.0, Traefik v3.8, cloudflared 2026.12.2, Tailscale v1.106.6, Uptime Kuma 2.5.13, configarr 1.43.0, duc-service v1.2.0 and the docker CLI 29.10 that `gluetun-recover` runs. Several carry security fixes:
+  - **Pi-hole 2026.11.0:** 11 advisories, five of them High: an admin RCE in FTL (GHSA-pj9m-9623-2g75) and four in Core (GHSA-wp3p-45h3-2v82, GHSA-5w4v-f65m-323f, GHSA-jvg9-fm8x-2jqq, GHSA-cq9w-mv93-mxh7).
+  - **Bazarr 1.6.3:** a critical path traversal that reads and writes files (GHSA-2876-64fx-p4m9, CVE-2026-130156). Three advisories are fixed only in the 1.6.4 betas and remain open: an open redirect (GHSA-8gf8-24fh-m9f6), CSRF leading to blind SSRF (GHSA-42qv-6v4m-5r9w) and a subtitle regex denial of service (GHSA-jgpq-3ghf-jr77). Bazarr is reachable on the LAN only.
+  - **SABnzbd 5.2.0:** two XSS fixes, a path traversal through the NZB name and Sorting writing outside the complete folder.
+  - **Traefik v3.8:** ten advisories, three of which apply here (GHSA-3rh5-223h-cpwr and GHSA-jh7r-pf92-7jp8 in the `compress` middleware, GHSA-42x2-976f-ph52 for provider credentials in debug logs).
+  - **Uptime Kuma 2.5.9 to 2.5.13:** a Host-header injection (GHSA-86ch-2247-gr56) and an admin-only RCE (GHSA-437w-j82f-9vjh).
+  - **cloudflared 2026.11.0:** Access could be bypassed with matrix parameters.
+
+  SABnzbd 5.2 refuses a request that comes through a proxy it doesn't trust, so `sabnzbd.lan` answered 403 after the bump. `configure-apps.sh` now sets it to trust Traefik's `X-Forwarded-For`. SABnzbd's API can't change those two settings, so the script writes them into `sabnzbd.ini` with SABnzbd stopped, which restarts it once.
+
+  Radarr 7's first start migrates its database, and that can't be undone: back up its config volume first. It also refreshes every film from TMDB and re-reads every file's media info, so expect a busy first day. Its API stays at `/api/v3`, and `configure-apps.sh --dry-run` finds nothing to change against it, Prowlarr 3 or the rest. Radarr now scores an import under the name it will be renamed to, as well as its release title. The custom formats here match the release title and never a file's own name, so they score as before. Existing installs: see `docs/UPGRADING.md`.
 - **Radarr no longer downloads 4K remuxes.** A Fire TV Cube 3rd gen has a 10/100 Ethernet port, and Kodi on it stalled on them. On one install the 25 4K remuxes averaged 43 to 95 Mbps (median 62), against a median of 21 Mbps for its 4K Blu-ray encodes, and 12 of them also kept the disc's Dolby Vision Profile 7, which the Jellyfin Android TV client can't play, so Jellyfin transcoded them to SDR. Radarr ranks quality before score, and Remux-2160p ranks above Bluray-2160p, so a remux beat every encode whatever the custom formats said. A new `Remux 2160p` custom format (resolution 2160p and quality modifier Remux, both required) is scored `-1000` in every Radarr profile, so with the minimum score at `0` a 4K remux is refused and the best 4K encode is taken instead. 1080p remuxes and Sonarr are unchanged. Existing installs: see `docs/UPGRADING.md`.
+
+### Fixed
+- **A manual duc scan asked for during a running scan was dropped.** The repo's `duc/scan.sh` exited 0 when another scan held its lock, which told duc's `manual_scan.sh` that the scan had run. It now exits 75, as upstream's `scan.sh` does since duc-service v1.2.0, and the request is kept until the running scan ends.
+- **The setup guide didn't say that `PGID` must be a group the NAS has.** On a UGOS NAS with no group 1000, dnscrypt-proxy stopped with `open /config/dnscrypt-proxy.toml: permission denied`, because the share refuses the image's uid 65532 without a group it knows (issue #95, solved by its reporter). `docs/SETUP.md` now says to check with `getent group <PGID>`, `docs/TROUBLESHOOTING.md` has the error and the fix, and `.env.example` states the rule.
+
+### Removed
+- **Renovate.** `renovate.json` is gone. On a fork with the Renovate app installed, uninstall the app or leave it: with no config it opens a "Configure Renovate" PR, which can be closed.
 
 ## [1.20.0] - 2026-11-16
 

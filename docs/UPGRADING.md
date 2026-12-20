@@ -52,6 +52,28 @@ cd $NAS_STACK_DIR && git pull
 
 To add it by hand, follow [Radarr step 13](APP-CONFIG.md#45-radarr-movies). Films you already have as a 4K remux now score `-1000`, but nothing replaces them on its own: every encode ranks below Remux-2160p, and a lower quality is never an upgrade. To swap one, grab a 4K encode from the film's interactive search. Radarr then refuses to import it ("Not an upgrade for existing movie file"), for the same reason, so import it from Activity → Queue with **Manual Import**. That replaces the remux and deletes it, to the recycle bin if one is set in Settings → Media Management, otherwise for good. If your players are on gigabit and you want remuxes, set the format's score to `0` in the profile. The script puts it back to `-1000` on its next run, so drop the step from your copy.
 
+
+**Fourteen image updates.** Radarr 7 and Bazarr 1.6.3 migrate their databases on first start, and neither can go back without a backup. Stop both through compose and back up their config volumes, then pull and recreate (never `--remove-orphans`):
+
+```bash
+cd $NAS_STACK_DIR && git pull
+for s in radarr bazarr; do
+  docker compose -f docker-compose.arr-stack.yml stop $s
+  docker run --rm -v arr-stack_$s-config:/src:ro -v "$HOME":/bak alpine tar cf /bak/$s-config-backup.tar -C /src .
+done
+docker compose -f docker-compose.arr-stack.yml pull
+docker compose -f docker-compose.arr-stack.yml up -d
+# then each other compose file you run, one at a time: utilities, traefik, cloudflared, tailscale
+```
+
+Radarr spends its first day refreshing every film from TMDB and re-reading every file's media info. SABnzbd 5.2 answers 403 at `sabnzbd.lan` until it trusts Traefik's forwarded header. Run this once after the upgrade; it restarts SABnzbd to set it:
+
+```bash
+./scripts/configure-apps.sh --only sabnzbd
+```
+
+**Renovate is gone.** To get the weekly update issue on your fork, enable Actions there: GitHub turns off scheduled workflows on forks until you do.
+
 ### v1.19.0 → v1.20.0
 
 `configure-apps.sh` now adds the `Foreign dub first` custom format to Sonarr as well as Radarr, scored `-1000` in every profile. A release of a show that names a dub before English (`ITA.ENG`, `ita-eng`) or is marked `DUAL` is now refused, even when it has a Dolby Vision 8.1 picture. Nothing to recreate:
