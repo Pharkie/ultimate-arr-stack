@@ -357,6 +357,24 @@ docker exec radarr curl -s -X POST "http://localhost:7878/api/v3/command" \
 
 **Prevention:** No SABnzbd setting fully prevents this. Monitor disk usage (Beszel/duc) and investigate if a movie stays at "Downloading 100%" for more than 30 minutes.
 
+## dnscrypt-proxy: `permission denied` on Its Config (PGID Group Missing)
+
+**Symptom:** On a new install, dnscrypt-proxy won't start. Its log shows `[FATAL] open /config/dnscrypt-proxy.toml: permission denied`, even though the repo's files belong to your user.
+
+**Cause:** `PGID` in `.env` is a group number the NAS doesn't have. dnscrypt-proxy runs as its own user (uid 65532) and reads the toml from the repo through the group `PGID` names. UGOS shares refuse any user or group the NAS doesn't know, so with no such group the read fails.
+
+**Diagnose:**
+```bash
+grep PGID .env
+getent group 1000      # your PGID; no output means the group doesn't exist
+```
+
+**Fix:** In UGOS, open **Control Panel** → **User Management** → **User group**, create a group and add your user to it. Look up its number with `getent group <name>`, make sure `PGID` in `.env` matches it, then recreate dnscrypt-proxy:
+
+```bash
+docker compose -f docker-compose.arr-stack.yml up -d dnscrypt-proxy
+```
+
 ## Pi-hole: Doesn't Start After Reboot
 
 **Symptom:** After every NAS reboot, Pi-hole stays in `Exited (128)` state. All other containers start fine. Your network loses DNS resolution until you manually `docker start pihole`.
