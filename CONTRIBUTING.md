@@ -141,14 +141,16 @@ Branch protection on `main` requires the three blocking jobs by name. The names 
 | `nightly — trivy over every compose image` | trivy (vulnerabilities, `linux/amd64` as on the NAS) over every image the compose files use, listed by `docker compose config --profile '*'` so profile-gated services such as configarr are included — JSON reports in the `trivy-images` artifact and a per-image count table in the run summary (an image that could not be scanned is a row that says so) | never — diagnostic |
 | `nightly — the devcontainer builds` | a `docker build` of the devcontainer Dockerfile, which nothing else builds | never — diagnostic |
 
+`.github/workflows/updates.yml` is separate: on Mondays at 06:17 UTC, and on manual dispatch, `scripts/report-updates.sh` checks every compose image and SHA-pinned action for a newer release, and `scripts/sync-update-issue.sh` keeps one issue labelled `updates-available` open while anything is behind (a comment each time the list changes, closed when nothing is). A run that couldn't check fails instead of closing the issue. It changes no file: bumps are made by hand and tested on the NAS. Run the report locally with `scripts/report-updates.sh`.
+
 Run the blocking checks locally before pushing: `./setup-hooks.sh && ./tests/run-tests.sh` is the whole `bats suite` job. The lint and supply-chain steps each run one digest-pinned image, named in the job's `env:` block — copy the step's `docker run` line with that image to reproduce it (the trivy scan expects the `trivy-cache` volume that the database-fetch step fills). [`docs/QUALITY-CONTROL-MAP.md`](docs/QUALITY-CONTROL-MAP.md) says which surface covers which capability, and where nothing does.
 
 ### Pinning policy
 
 Everything that can float is pinned, and the pin lives next to a human-readable version so a bump is one visible line:
 
-- **Compose images** — exact tags (`lscr.io/linuxserver/sonarr:4.0.15`), never `latest`; `tests/compose-validation.bats` fails on `latest` or an untagged image and checks each tag exists on its registry. A major-only tag (`:2` rather than `:2.5.5`) passes the test but still floats — prefer the full version. Renovate opens the bumps; every bump is tested on the NAS before merge.
-- **GitHub Actions** — commit SHAs with the version in a trailing comment (`actions/checkout@3d3c42e… # v7.0.1`). Renovate keeps them current (`helpers:pinGitHubActionDigests`).
+- **Compose images** — exact tags (`lscr.io/linuxserver/sonarr:4.0.15`), never `latest`; `tests/compose-validation.bats` fails on `latest` or an untagged image and checks each tag exists on its registry. A major-only tag (`:2` rather than `:2.5.5`) passes the test but still floats — prefer the full version. `.github/workflows/updates.yml` lists every newer tag on Mondays, in one issue labelled `updates-available`; each bump is made by hand and tested on the NAS before merge.
+- **GitHub Actions** — commit SHAs with the version in a trailing comment (`actions/checkout@3d3c42e… # v7.0.1`). The same weekly check lists newer releases. To bump one, pin the release's commit (`gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`) and update the comment.
 - **CI tool images** — tag plus digest (`aquasec/trivy:0.74.0@sha256:…`). Bumped by hand, digest and comment together: `docker buildx imagetools inspect <image> --format '{{.Manifest.Digest}}'`.
 - **The devcontainer** — deliberately tracks unpinned apt and npm packages; it is a development box, not a deployment. hadolint's version-pinning rules are ignored for it in `.hadolint.yaml`, with the reason.
 

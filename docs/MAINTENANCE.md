@@ -313,7 +313,7 @@ Services showing `(unhealthy)` may need attention. Common causes:
 Check for available updates:
 
 ```bash
-# New versions arrive as tag bumps in this repo (Renovate opens a PR for each):
+# New versions arrive as tag bumps in this repo (a weekly check lists them in an issue):
 # git pull, then pull and recreate what changed
 
 # Manual check

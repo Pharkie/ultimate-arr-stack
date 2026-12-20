@@ -11,7 +11,8 @@
 #   the trivy scan of every compose image, and the devcontainer build.
 #
 # Tool images are pinned by tag and digest and bumped by hand; actions are
-# pinned by commit SHA and bumped by Renovate (CONTRIBUTING.md, "Pinning policy").
+# pinned by commit SHA, reported weekly by updates.yml and bumped by hand
+# (CONTRIBUTING.md, "Pinning policy").
 name: CI
 
 on:
