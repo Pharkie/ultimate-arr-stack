@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.21.0] - 2026-12-20
+
+A weekly check replaces Renovate, and 14 images are on their newest releases, Radarr 7 and Prowlarr 3 among them. Pi-hole, Bazarr, SABnzbd, Traefik, Uptime Kuma and cloudflared each carry security fixes.
 
 ### Added
 - **A weekly check opens one GitHub issue when any pin has a newer release.** Renovate is switched off. It opened a PR for each bump, often several a week, each one waiting for a NAS test, and it stopped running without saying so: from 30 November 2026 it opened nothing while 14 images fell behind. `.github/workflows/updates.yml` runs every Monday at 06:17 UTC, and on manual dispatch. `scripts/report-updates.sh` checks every compose image and every SHA-pinned GitHub Action, with the registry lookups the pre-commit hook already used, and `scripts/sync-update-issue.sh` keeps one issue labelled `updates-available` listing what is behind. The issue opens when something falls behind, gets a comment when its list changes (editing an issue notifies nobody), and closes when everything is current. A run that couldn't check (no network, no registry answered, nothing pinned) fails, so GitHub emails the failure, and the issue is left as it was. Nothing is bumped automatically: each bump is still tested on the NAS. Run the report locally with `scripts/report-updates.sh`. 12 bats tests, including each way the check can fail to see.
