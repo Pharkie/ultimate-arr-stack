@@ -1,0 +1,58 @@
+# Weekly check for newer releases of every pinned image and GitHub Action.
+# One issue labelled "updates-available" stays open while anything is behind;
+# GitHub emails the repo's watchers when it opens and when its list changes.
+# Nothing is bumped here: each bump is tested on the NAS before it reaches
+# main (CLAUDE.md, "Deploying to the NAS").
+#
+# A run that couldn't check (registry down, no network) fails, and GitHub
+# emails the failure, instead of reading as "everything is current".
+# GitHub turns off a public repo's scheduled workflows after 60 days with no
+# commits; the Actions tab has the button to turn this one back on.
+name: Updates
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: updates
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  report:
+    name: report and issue
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check every pin
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          scripts/report-updates.sh > "$RUNNER_TEMP/report.md" || rc=$?
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          # 0 = all current, 10 = updates; anything else = it couldn't check.
+          [[ $rc -eq 0 || $rc -eq 10 ]]
+
+      - name: Keep the issue current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RC: ${{ steps.check.outputs.rc }}
+        run: scripts/sync-update-issue.sh "$RUNNER_TEMP/report.md" "$RC"

@@ -369,6 +369,14 @@ id                     # Shows YOUR user's UID/GID - these should match
 
 If wrong, you'll see errors like "Folder '/tv/' is not writable by user 'abc'" in Sonarr/Radarr.
 
+**PGID must be a group that exists on the NAS.** Check the number in your `.env`:
+
+```bash
+getent group 1000      # put your PGID here; no output means no such group
+```
+
+If the group is missing, UGOS won't let dnscrypt-proxy read its config from the repo, and the container stops with `open /config/dnscrypt-proxy.toml: permission denied`. Create a group in UGOS (**Control Panel** → **User Management** → **User group**), add your user to it, and set `PGID` to the group's number (`getent group <name>` shows it). See [Troubleshooting](TROUBLESHOOTING.md#dnscrypt-proxy-permission-denied-on-its-config-pgid-group-missing).
+
 > **Do I need a separate non-admin NAS user for the stack?** No. The containers already run as a non-root UID via `PUID`/`PGID`, and the Docker daemon itself runs as root regardless of which NAS login invoked `docker compose` — so a dedicated non-admin account wouldn't shrink the blast radius of a container compromise. Skip it.
 
 ### 2.3 Timezone

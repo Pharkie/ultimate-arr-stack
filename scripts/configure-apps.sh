@@ -463,6 +463,70 @@ configure_sabnzbd() {
             fail "SABnzbd: set category 'other' (folder not 'other' after write)"
         fi
     fi
+
+    # Trust Traefik's X-Forwarded-For. From 5.2.0 SABnzbd refuses any request
+    # carrying that header unless verify_xff_header is on and the proxy is in
+    # xff_trusted_hosts, so sabnzbd.lan answered 403 ("Refused connection from:
+    # [::ffff:172.20.0.2] - X-Forwarded-For received while verify_xff_header is
+    # off", 2026-12-20). Sonarr, Radarr and Prowlarr connect directly and send
+    # no such header. Only Traefik's static arr-stack address is trusted; SAB
+    # then judges the client by its forwarded address, and a LAN client still
+    # counts as local.
+    #
+    # Both settings are protected: set_config answers with the old values and
+    # changes nothing. So they are written into sabnzbd.ini with SABnzbd
+    # stopped, since it reads the file only at start and rewrites all of it
+    # whenever a setting changes. That restarts SABnzbd once; its queue resumes.
+    local traefik_ip="172.20.0.2"   # docker-compose.traefik.yml, networks.arr-stack
+    local misc xff_ok cfg_mount edited=true
+    sab_misc() { curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=misc&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null || true; }
+    local has_misc="sys.exit(0 if 'verify_xff_header' in data.get('config', {}).get('misc', {}) else 1)"
+    xff_ok="m = data.get('config', {}).get('misc', {}); sys.exit(0 if m.get('verify_xff_header') in (True, 1, '1') and '${traefik_ip}' in (m.get('xff_trusted_hosts') or []) else 1)"
+    misc=$(sab_misc)
+    if [[ -z "$misc" ]] || ! json_extract "$misc" "$has_misc"; then
+        fail "SABnzbd: could not read its proxy settings"
+    elif json_extract "$misc" "$xff_ok"; then
+        skip "SABnzbd: trusts Traefik's X-Forwarded-For (${traefik_ip})"
+    elif $DRY_RUN; then
+        ok "SABnzbd: trust Traefik's X-Forwarded-For (${traefik_ip}; restarts SABnzbd once)"
+    else
+        cfg_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/config"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' sabnzbd)
+        if [[ -z "$cfg_mount" ]]; then
+            fail "SABnzbd: trust Traefik's X-Forwarded-For (no /config mount on the sabnzbd container)"
+            return
+        fi
+        docker stop sabnzbd >/dev/null
+        # A copy first, then `cat >` rather than sed -i or mv: a new file would
+        # be root's, and SABnzbd (uid PUID) could no longer save its settings.
+        # The file holds server passwords, so it never leaves the volume.
+        if ! docker run --rm -v "${cfg_mount}:/config" alpine sh -c '
+                cp -p /config/sabnzbd.ini /config/sabnzbd.ini.before-xff &&
+                awk -v ip="$1" "$2" /config/sabnzbd.ini > /tmp/sabnzbd.ini &&
+                [ -s /tmp/sabnzbd.ini ] &&
+                cat /tmp/sabnzbd.ini > /config/sabnzbd.ini' \
+                sh "$traefik_ip" "$(cat "${SCRIPT_DIR}/lib/sabnzbd-xff.awk")"; then
+            edited=false
+        fi
+        if ! docker start sabnzbd >/dev/null; then
+            fail "SABnzbd: did not start again; run: docker compose -f docker-compose.arr-stack.yml up -d sabnzbd"
+            return
+        fi
+        if ! $edited; then
+            fail "SABnzbd: trust Traefik's X-Forwarded-For (editing sabnzbd.ini failed; started it unchanged)"
+            return
+        fi
+        misc=""
+        for _ in $(seq 1 30); do
+            misc=$(sab_misc)
+            [[ -n "$misc" ]] && json_extract "$misc" "$has_misc" && break
+            sleep 2
+        done
+        if json_extract "$misc" "$xff_ok"; then
+            ok "SABnzbd: trust Traefik's X-Forwarded-For (${traefik_ip})"
+        else
+            fail "SABnzbd: trust Traefik's X-Forwarded-For (not set after restart; the old file is sabnzbd.ini.before-xff)"
+        fi
+    fi
 }
 
 # ============================================

@@ -11,14 +11,14 @@ For each part of the stack: which check covers it, where that check runs, whethe
 | **CI required** | `bats suite` (the same bats run), `lint (actionlint, hadolint, shellcheck warnings)`, `supply chain (trivy, sbom)` | PR to `main`, push to `main`, manual dispatch | branch protection won't merge the PR |
 | **CI nightly** | `nightly — trivy over every compose image`, `nightly — the devcontainer builds` | daily 03:23 UTC, and manual dispatch | a red run; never gates anything |
 | **e2e** | `npm run test:e2e`: Playwright specs in `tests/e2e/` against the live stack | by hand, with `.env.e2e` | a red run that only you see |
-| **Renovate** | `renovate.json` | when the hosted Renovate app runs on the repository on a Monday or Tuesday (UK time), for versions at least 7 days old where the registry gives a release date | opens a PR whose body says to test on the NAS first |
+| **Weekly check** | `.github/workflows/updates.yml`: `scripts/report-updates.sh`, then `scripts/sync-update-issue.sh` | Mondays 06:17 UTC, and manual dispatch | keeps one issue labelled `updates-available` open while any pin is behind, and comments when the list changes; a run that couldn't check fails |
 | **NAS** | by hand: the rule in [CLAUDE.md](../CLAUDE.md#deploying-to-the-nas) and the [pre-release checklist](../CONTRIBUTING.md#pre-release-checklist). By cron, if you install it: `check-vpn.sh` feeding a Kuma push monitor ([UTILITIES.md](UTILITIES.md#the-vpn-check-and-why-it-is-a-push-monitor)) | every change, before `main` | the branch shouldn't merge. Nothing enforces that |
 
 ## Capability map
 
 **blocks** stops the commit or merge. **fails** is a red result only whoever ran it sees. **warns** prints and passes. Blank: not checked there.
 
-| Capability | Hook | Local bats | CI required | CI nightly | e2e | Renovate | NAS |
+| Capability | Hook | Local bats | CI required | CI nightly | e2e | Weekly check | NAS |
 |---|---|---|---|---|---|---|---|
 | **Compose model** | | | | | | | |
 | Compose files render (each file alone, every profile) | blocks² | fails | blocks | | | | `compose up` |
@@ -30,7 +30,7 @@ For each part of the stack: which check covers it, where that check runs, whethe
 | **Images** | | | | | | | |
 | Tagged, never `:latest` | | fails | blocks | | | | |
 | Tag exists on its registry | | fails | blocks | | | | `docker compose pull` |
-| Newer version available | warns | | | | | opens PRs | |
+| Newer version available | warns | | | | | opens an issue | |
 | CVEs in the images | | | | reports | | | |
 | **VPN** | | | | | | | |
 | Download clients inside gluetun's namespace (compose)⁴ | | fails | blocks | | | | |
@@ -73,7 +73,7 @@ For each part of the stack: which check covers it, where that check runs, whethe
 | **Supply chain** | | | | | | | |
 | npm dependency CVEs; secrets and misconfiguration in the tree (trivy, HIGH/CRITICAL) | | | blocks | | | | |
 | SBOM (syft, SPDX + CycloneDX artifact) | | | produced | | | | |
-| Action digests, npm versions | | | | | | opens PRs | |
+| Newer release of a SHA-pinned action | | | | | | opens an issue | |
 
 1. Hook check 3 parses only **staged** `*.yml`/`*.yaml`: PyYAML (syntax only) if `.venv` or `python3` has it, else `docker compose config` for compose files, else it prints SKIPPED and passes.
 2. Hook check 4 and `tests/port-conflicts.bats` render every compose file, staged or not, with every profile and the placeholders in `tests/fixtures/.env.test`, and read the model, not the text. Two published ports clash on the same port and protocol when the host IPs match or either is a wildcard, in one file or across files. gluetun's ports are named with the services in its namespace, and a port on one of those services is an error of its own. Static IPs clash per network. A file that doesn't render blocks. Host-network services aren't seen (see [gaps](#gaps)).
@@ -114,8 +114,9 @@ For each part of the stack: which check covers it, where that check runs, whethe
 - `.lan` routing tests skip without `TRAEFIK_LAN_IP`, and for an optional utility that isn't deployed. They must run from a LAN machine; the NAS can't reach its own macvlan.
 - The killswitch test skips unless `ALLOW_DISRUPTIVE_TESTS=1`, because it stops the live gluetun.
 
-**Renovate**
-- `renovate.json` does nothing unless the Renovate app is installed on the repository. It is installed here: its Dependency Dashboard issue lists what it sees.
+**Weekly check**
+- It reports and changes nothing: each bump is made by hand and tested on the NAS.
+- GitHub stops a public repo's scheduled workflows after 60 days without a commit. The Actions tab turns it back on.
 
 ## Gaps
 
@@ -129,9 +130,9 @@ Things nothing checks, or checks that can't see what they're meant to. Each was 
 - **Nothing exercises `gluetun-recover`,** or checks that every gluetun-bound service carries the `gluetun.dependent=true` label it acts on.
 - **Image CVEs never gate or notify.** The nightly findings sit in the run summary and the `trivy-images` artifact.
 - **Tag existence is checked only when a PR or push runs bats.** A tag pulled upstream between changes surfaces at the next change, or at the next `docker compose pull`.
-- **A minor-only tag passes the pinning checks** (`traefik:v3.7`) though it moves with each patch release, and compose images aren't pinned by digest.
-- **Update discovery rests on Renovate, backed by hook check 10.** The hosted app runs when it gets round to it, not at a set time: with a "before 9am Monday" schedule, the first Monday (12 October 2026) passed with eight bumps queued and no PR opened. The window is now all of Monday and Tuesday. A week the app misses rolls over to the next, and the Dependency Dashboard can open any waiting PR at once. The 7-day release wait only works where Renovate gets a release date, which for images means Docker Hub. LinuxServer (`lscr.io`) and `ghcr.io` images are offered as soon as the window opens. Nothing reports new versions of the digest-pinned CI tool images in `ci.yml`.
-- **YAML outside the compose files is parsed only by the hook, and only when staged.** The `*.yml.example` templates and `renovate.json` are never validated, and the YAML check has no negative test.
+- **A minor-only tag passes the pinning checks** (`traefik:v3.8`) though it moves with each patch release, and compose images aren't pinned by digest.
+- **Update discovery is weekly, and nothing makes the bump.** The weekly check lists newer images and actions every Monday, and hook check 10 lists images at each commit. Nothing reports new versions of the digest-pinned CI tool images in `ci.yml`, and the npm dev dependencies float within their `^` ranges.
+- **YAML outside the compose files is parsed only by the hook, and only when staged.** The `*.yml.example` templates are never validated, and the YAML check has no negative test.
 - **Some code is never type-checked or linted.** Playwright strips the e2e specs' types without checking them, and CI never loads the specs at all. The `*.bats` files and the two Python helpers aren't linted.
 - **Untested scripts** (shellcheck at `error` only): `check-network.sh`, `fix-radarr-paths.sh`, `fix-sonarr-folders.sh`, `restart-stack.sh`, `scan-executables.sh`. Hook checks 3, 6, 7 and 9 have no tests either.
 - **The three executable-extension lists** in `configure-apps.sh`, `scan-executables.sh` and `media-hygiene.spec.ts` must match, and nothing compares them.

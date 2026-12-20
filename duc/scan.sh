@@ -22,8 +22,10 @@ TMP_DB="${DB}.new"
 # flock, not the upstream mkdir lock: a lock directory outlives a killed scan,
 # and every scan after it exits 0 without indexing until the container is
 # recreated. The kernel drops a flock when its holder dies.
+# Exit 75 while another scan holds it, as upstream's scan.sh does since
+# v1.2.0: its manual_scan.sh keeps a request that gets 75 and runs it later.
 exec 9>/tmp/scan.lock
-flock -n 9 || exit 0
+flock -n 9 || exit 75
 
 {
     echo "Start of scan: $(date)"
