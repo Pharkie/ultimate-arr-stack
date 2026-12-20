@@ -463,6 +463,37 @@ configure_sabnzbd() {
             fail "SABnzbd: set category 'other' (folder not 'other' after write)"
         fi
     fi
+
+    # Trust Traefik's X-Forwarded-For. From 5.2.0 SABnzbd refuses any request
+    # carrying that header unless verify_xff_header is on and the proxy is in
+    # xff_trusted_hosts, so sabnzbd.lan answered 403 ("Refused connection from:
+    # [::ffff:172.20.0.2] - X-Forwarded-For received while verify_xff_header is
+    # off", 2026-12-20). Sonarr, Radarr and Prowlarr connect directly and send
+    # no such header. Only Traefik's static arr-stack address is trusted; SAB
+    # then judges the client by its forwarded address, and a LAN client still
+    # counts as local.
+    local traefik_ip="172.20.0.2"   # docker-compose.traefik.yml, networks.arr-stack
+    local misc xff_ok xff_hosts
+    misc=$(curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=misc&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null) || true
+    xff_ok="m = data.get('config', {}).get('misc', {}); sys.exit(0 if m.get('verify_xff_header') in (True, 1, '1') and '${traefik_ip}' in (m.get('xff_trusted_hosts') or []) else 1)"
+    if [[ -z "$misc" ]] || ! json_extract "$misc" "sys.exit(0 if 'verify_xff_header' in data.get('config', {}).get('misc', {}) else 1)"; then
+        fail "SABnzbd: could not read its proxy settings"
+    elif json_extract "$misc" "$xff_ok"; then
+        skip "SABnzbd: trusts Traefik's X-Forwarded-For (${traefik_ip})"
+    elif $DRY_RUN; then
+        ok "SABnzbd: trust Traefik's X-Forwarded-For (${traefik_ip})"
+    else
+        # Keep any hosts already listed; add Traefik's address to them.
+        xff_hosts=$(json_extract "$misc" "h = data['config']['misc'].get('xff_trusted_hosts') or []; print(','.join([x for x in h if x] + ['${traefik_ip}']))")
+        curl -s --connect-timeout 5 -m 15 -o /dev/null "${SAB_URL}/api?mode=set_config&section=misc&keyword=xff_trusted_hosts&value=${xff_hosts}&output=json&apikey=${SABNZBD_API_KEY}" || true
+        curl -s --connect-timeout 5 -m 15 -o /dev/null "${SAB_URL}/api?mode=set_config&section=misc&keyword=verify_xff_header&value=1&output=json&apikey=${SABNZBD_API_KEY}" || true
+        misc=$(curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=misc&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null) || true
+        if json_extract "$misc" "$xff_ok"; then
+            ok "SABnzbd: trust Traefik's X-Forwarded-For (${traefik_ip})"
+        else
+            fail "SABnzbd: trust Traefik's X-Forwarded-For (not set after write)"
+        fi
+    fi
 }
 
 # ============================================

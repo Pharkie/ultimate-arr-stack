@@ -73,3 +73,17 @@ setup() {
     run bash -c "grep -n 'curl ' '$SCRIPT' | grep -v '^[0-9]*:#' | grep -vE -- '--max-time|-m [0-9]'"
     assert_output ''
 }
+
+# SABnzbd 5.2 trusts X-Forwarded-For only from the address configure-apps
+# names, so that address must stay Traefik's. If Traefik's static IP moves and
+# this doesn't, sabnzbd.lan answers 403 again.
+@test "the SABnzbd trusted proxy is Traefik's arr-stack address" {
+    local trusted traefik
+    trusted=$(sed -n 's/^[[:space:]]*local traefik_ip="\([0-9.]*\)".*/\1/p' "$SCRIPT")
+    traefik=$(docker compose -f "$REPO_ROOT/docker-compose.traefik.yml" config --format json 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["traefik"]["networks"]["arr-stack"]["ipv4_address"])' 2>/dev/null) \
+        || traefik=$(awk '/^[[:space:]]+arr-stack:/{f=1} f && /ipv4_address:/{print $2; exit}' "$REPO_ROOT/docker-compose.traefik.yml")
+    [[ -n "$trusted" ]] || fail "no traefik_ip in configure-apps.sh"
+    [[ -n "$traefik" ]] || fail "no arr-stack address for traefik in docker-compose.traefik.yml"
+    assert_equal "$trusted" "$traefik"
+}
