@@ -166,6 +166,7 @@ services:
       - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
       - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
       - SERVER_COUNTRIES=${VPN_COUNTRIES}
+      - SERVER_REGIONS=${VPN_SERVER_REGIONS}
       - TZ=${TZ}
       - DNS_ADDRESS=172.20.0.5
       # Health check targets, deliberately IP:port and not hostnames.
