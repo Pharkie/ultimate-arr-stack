@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Pi-hole 2026.12.0 and dnscrypt-proxy 2.1.22**, the first bumps the weekly check asked for (issue #96).
+  - **Pi-hole** fixes 21 advisories, 7 of them High. The worst, GHSA-x9cg-8x46-m9cp, let anyone who could reach the web port stop DNS, DHCP and the web interface with one request: the request body was parsed before the login check.
+  - **dnscrypt-proxy** fixes its cache and UDP retries, and checks resolver lists signed with post-quantum Minisign 2 keys. `dnscrypt-proxy.toml` now uses upstream's new key, as its example does, so the lists keep refreshing once the old signatures stop being published.
+
 ## [1.21.0] - 2026-12-20
 
 A weekly check replaces Renovate, and 14 images are on their newest releases, Radarr 7 and Prowlarr 3 among them. Pi-hole, Bazarr, SABnzbd, Traefik, Uptime Kuma and cloudflared each carry security fixes.
