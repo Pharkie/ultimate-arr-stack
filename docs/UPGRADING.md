@@ -40,6 +40,18 @@ docker compose -f docker-compose.arr-stack.yml up -d  # Restarts containers with
 
 When upgrading across versions, check below for any action required.
 
+### v1.21.0 → v1.21.1
+
+Nothing to change by hand. Pull, then recreate the two services (never `--remove-orphans`):
+
+```bash
+cd $NAS_STACK_DIR && git pull
+docker compose -f docker-compose.arr-stack.yml pull dnscrypt-proxy pihole
+docker compose -f docker-compose.arr-stack.yml up -d dnscrypt-proxy pihole
+```
+
+dnscrypt-proxy downloads the resolver lists' new signatures (`.minisig2`) on its first start.
+
 ### v1.20.0 → v1.21.0
 
 `configure-apps.sh` now adds a `Remux 2160p` custom format to Radarr and scores it `-1000` in every profile, so Radarr no longer downloads 4K remuxes. A 4K remux averages 40 to 95 Mbps, more than a player on a 10/100 port (a Fire TV Cube 3rd gen) can stream, and about half keep Dolby Vision Profile 7, which Jellyfin transcodes to SDR for its Android TV client. Nothing to recreate:

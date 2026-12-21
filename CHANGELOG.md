@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.21.1] - 2026-12-21
+
+Pi-hole 2026.12.0 fixes 21 security advisories, 7 of them High, and dnscrypt-proxy 2.1.22 moves to post-quantum signed resolver lists.
 
 ### Changed
 - **Pi-hole 2026.12.0 and dnscrypt-proxy 2.1.22**, the first bumps the weekly check asked for (issue #96).
