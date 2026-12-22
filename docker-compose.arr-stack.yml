@@ -434,7 +434,7 @@ services:
   # Config: dnscrypt-proxy/dnscrypt-proxy.toml (the image default, plus a denylist of DNS64 resolvers)
   # ═══════════════════════════════════════════════════════════════════════════
   dnscrypt-proxy:
-    image: klutchell/dnscrypt-proxy:2.1.21
+    image: klutchell/dnscrypt-proxy:2.1.22
     container_name: dnscrypt-proxy
     cap_drop:
       - ALL
@@ -446,7 +446,7 @@ services:
       arr-stack:
         ipv4_address: 172.20.0.6
     volumes:
-      - dnscrypt-config:/config  # resolver-list cache (public-resolvers.md, relays.md, .minisig)
+      - dnscrypt-config:/config  # resolver-list cache (public-resolvers.md, relays.md and their signatures)
       - ./dnscrypt-proxy/dnscrypt-proxy.toml:/config/dnscrypt-proxy.toml:ro  # the file only: the volume keeps the cache beside it
     environment:
       - TZ=${TZ}
@@ -466,7 +466,7 @@ services:
   # Configure upstream DNS: Settings → DNS → Custom = 172.20.0.6#5053
   # ═══════════════════════════════════════════════════════════════════════════
   pihole:
-    image: pihole/pihole:2026.11.0
+    image: pihole/pihole:2026.12.0
     container_name: pihole
     depends_on:
       dnscrypt-proxy:
