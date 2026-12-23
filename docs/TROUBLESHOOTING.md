@@ -239,16 +239,20 @@ docker run --rm --network container:gluetun curlimages/curl:latest \
   -s --max-time 20 https://api.ipify.org        # should print the VPN exit IP
 ```
 
-**Fix (persistent, applied automatically):** `qbittorrent/custom-services.d/bind-vpn-interface` is mounted into the container. It waits for the WebUI, asserts the binding through the API, and re-checks every 5 minutes — so a rebuilt `qbittorrent-config` volume, or someone changing the setting by hand, self-heals within minutes. When it corrects the binding it also forces a re-announce, so stuck torrents recover immediately instead of waiting up to 30 minutes for their next scheduled announce.
+**Fix:** bind it once, and qBittorrent keeps the setting across restarts. Either:
+
+- run `QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh`, which sets it with your other settings, or
+- in qBittorrent, Tools → Options → Advanced → **Network interface:** `tun0` → Save.
+
+**If the setting keeps getting lost:** the container also runs `qbittorrent/custom-services.d/bind-vpn-interface`, which sets the binding again every 5 minutes. It has no password, so it works only where qBittorrent lets local calls in without one, which a new install doesn't. Its log says which you have:
 
 ```bash
-docker compose -f docker-compose.arr-stack.yml up -d qbittorrent
-docker logs qbittorrent 2>&1 | grep bind-vpn-interface   # confirms what it set
+docker logs qbittorrent 2>&1 | grep bind-vpn-interface
 ```
 
-> **Do not "simplify" this into a `custom-cont-init.d` script that edits `qBittorrent.conf` directly.** That was tried and fails: qBittorrent rewrites the config from its in-memory state at startup, so keys written before the daemon starts are silently discarded. Verified against throwaway volumes — a pre-start script lost `Session\InterfaceName` every time, and on an existing config lost *both* keys. The WebUI API after startup is the only reliable path. (No credentials needed: `WebUI\LocalHostAuth=false` and `127.0.0.0/8` is in `WebUI\AuthSubnetWhitelist`.)
+> **Do not "simplify" this into a `custom-cont-init.d` script that edits `qBittorrent.conf` directly.** That was tried and fails: qBittorrent rewrites the config from its in-memory state at startup, so keys written before the daemon starts are silently discarded. Verified against throwaway volumes — a pre-start script lost `Session\InterfaceName` every time, and on an existing config lost *both* keys. The WebUI API after startup is the only reliable path.
 
-**Fix (manual, one-off)** — same change through the API, if you'd rather not recreate the container:
+**From the command line instead:**
 ```bash
 # Your qBittorrent web login
 QBIT_USER='admin'
