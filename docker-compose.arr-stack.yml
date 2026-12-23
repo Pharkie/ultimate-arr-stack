@@ -165,7 +165,8 @@ services:
       - VPN_TYPE=${VPN_TYPE}
       - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
       - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
-      - SERVER_COUNTRIES=${VPN_COUNTRIES}
+      - SERVER_COUNTRIES=${VPN_COUNTRIES:-}
+      - SERVER_REGIONS=${VPN_REGIONS:-}  # empty unless your provider needs it (PIA): see .env.example
       - TZ=${TZ}
       - DNS_ADDRESS=172.20.0.5
       # Health check targets, deliberately IP:port and not hostnames.
