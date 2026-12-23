@@ -853,8 +853,13 @@ PY
     for f in traefik/traefik.yml traefik/dynamic/my.local.yml pihole/dnsmasq.d/02-local-dns.conf cloudflared/credentials.json; do
         assert_output --partial "arr-stack-backup-$STAMP/stack-files/$f"
     done
-    # Pi-hole runs as its own user, so a restored copy must stay readable
+    # Pi-hole runs as its own user, so a restored copy must stay readable, and so
+    # must the folders: the restore gives their mode to the live ones
     tar -xpzf "$ARCHIVE" -C "$BATS_TEST_TMPDIR"
+    [ "$(ls -ld "$BATS_TEST_TMPDIR/arr-stack-backup-$STAMP" | cut -c1-10)" = "drwx------" ]
+    for d in . pihole pihole/dnsmasq.d traefik traefik/dynamic; do
+        [ "$(ls -ld "$BATS_TEST_TMPDIR/arr-stack-backup-$STAMP/stack-files/$d" | cut -c1-10)" = "drwxr-xr-x" ] || { echo "not readable: $d"; false; }
+    done
     [ "$(ls -l "$BATS_TEST_TMPDIR/arr-stack-backup-$STAMP/stack-files/pihole/dnsmasq.d/02-local-dns.conf" | cut -c1-10)" = "-rw-r--r--" ]
 }
 

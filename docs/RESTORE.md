@@ -62,6 +62,8 @@ Only if you use the Cloudflare tunnel, give its files back to the user it runs a
 sudo chown -R 65532:65532 /volume1/docker/arr-stack/cloudflared
 ```
 
+If you had changed a compose file, such as deleting Jellyfin's four `/dev/dri` lines ([Setup, step 3.1](SETUP.md#31-check-two-devices)), make the same change again now: the backup doesn't hold it, and without it the apps won't start.
+
 On a different NAS, open `.env` and check the values that belong to the machine: its IP address, `LAN_INTERFACE`, `MEDIA_ROOT`, `PUID` and `PGID`.
 
 ### 5. Create the Apps Without Starting Them
@@ -104,6 +106,8 @@ restore_volume() {
   [ "$name" = tailscale-state ] && vol="tailscale_tailscale-state"
   # Seerr can't correct its files' owner itself; the other apps can
   [ "$name" = seerr-config ] && owner=1000:1000
+  # Docker would make an empty folder for a missing one, and restore nothing
+  [ -d "$name" ] || { echo "FAILED: no $name folder here"; return; }
   docker volume inspect "$vol" >/dev/null 2>&1 || { echo "Skipping $name: not set up here"; return; }
   echo "Restoring $name..."
   # Old -wal, -shm and -journal files would damage the restored database

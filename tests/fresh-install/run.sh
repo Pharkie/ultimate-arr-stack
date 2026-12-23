@@ -1,10 +1,13 @@
 #!/bin/bash
 # Does a fresh install work? Starts the real docker-compose.arr-stack.yml from
-# .env.example with empty volumes, runs scripts/configure-apps.sh twice, and
-# fails unless:
+# .env.example with empty volumes, runs scripts/configure-apps.sh twice, backs
+# up, starts again from empty volumes and restores with the commands in
+# docs/RESTORE.md. Fails unless:
 #   - every container becomes healthy
 #   - the first run configures something and has no failures
 #   - the second run configures nothing and has no failures
+#   - after the restore every container is healthy again, Pi-hole knows a .lan
+#     name, and a third run finds nothing to configure
 #
 # WARNING: generated with LLM assistance and human-reviewed. Read it before you
 # run it. It uses the stack's real container and volume names and deletes them
@@ -97,7 +100,7 @@ trap cleanup EXIT
 echo "=== pull ==="
 pulled=false
 for attempt in 1 2 3 4; do
-    if compose pull --quiet; then pulled=true; break; fi
+    if compose pull --quiet && docker pull -q alpine; then pulled=true; break; fi
     echo "pull failed (attempt $attempt)"
     sleep $((attempt * 15))
 done
@@ -138,4 +141,46 @@ configure 2
 [[ "$SUMMARY" == "Summary: 0 configured,"* ]] || { echo "FAILED: run 2 should have nothing left to do. $SUMMARY"; exit 1; }
 
 echo ""
-echo "PASSED: a fresh install starts, configures cleanly, and a second run changes nothing."
+echo "=== back up ==="
+sed "s/TRAEFIK_LAN_IP/192.168.1.11/g" pihole/dnsmasq.d/02-local-dns.conf.example > pihole/dnsmasq.d/02-local-dns.conf
+mkdir backup before
+ARR_BACKUP_STAGING_ROOT="$WORK/backup" ./scripts/arr-backup.sh --tar
+
+echo ""
+echo "=== start from nothing, and restore as docs/RESTORE.md says ==="
+compose down --volumes --timeout 10
+mv .env pihole/dnsmasq.d/02-local-dns.conf before/
+tar -xzf backup/arr-stack-backup-*.tar.gz -C backup
+
+# guide HEADING N: the Nth bash block under HEADING, with this run's folders.
+# Its docker compose lines are left out: they would miss override.yml.
+guide() {
+    python3 - "$1" "$2" "$WORK" <<'EOF'
+import re, sys
+heading, n, work = sys.argv[1:]
+section = open("docs/RESTORE.md").read().split("\n" + heading + "\n", 1)[1]
+section = re.split(r"(?m)^##+ ", section)[0]
+block = re.findall(r"```bash\n(.*?)```", section, re.S)[int(n) - 1]
+block = re.sub(r"(?m)^docker compose .*\n", "", block)
+print(block.replace("/volume1/docker/arr-stack", work).replace("/tmp/", work + "/backup/"))
+EOF
+}
+guide "### 4. Put Your Settings Files Back" 1 > restore-files.sh
+{ guide "### 6. Restore the Apps" 1
+  guide "### 6. Restore the Apps" 2
+  guide "## Restore Sonarr and Radarr" 1
+  guide "## Restore Sonarr and Radarr" 1 | sed 's/sonarr/radarr/g'
+  guide "## Restore Jellyfin" 1; } > restore-apps.sh
+bash -e restore-files.sh
+compose up --no-start
+bash -e restore-apps.sh 2>&1 | tee restore.log
+if grep -q FAILED restore.log; then echo "FAILED: the restore, above"; exit 1; fi
+compose up -d --wait --wait-timeout 600
+
+answer="$(docker exec pihole dig +short sonarr.lan @127.0.0.1)"
+[[ "$answer" == 192.168.1.11 ]] || { echo "FAILED: Pi-hole did not get its .lan names back: '$answer'"; exit 1; }
+configure 3
+[[ "$SUMMARY" == "Summary: 0 configured,"* ]] || { echo "FAILED: the restore lost settings. $SUMMARY"; exit 1; }
+
+echo ""
+echo "PASSED: a fresh install starts, configures cleanly, a second run changes nothing, and a restore brings it all back."

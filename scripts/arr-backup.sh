@@ -762,6 +762,10 @@ for pattern in "${STACK_FILES[@]}"; do
   done
 done
 if [ "$STACK_FILE_COUNT" -gt 0 ]; then
+  # The umask above makes these folders 0700, and the restore copies that onto
+  # the live ones, which Pi-hole and Traefik then can't read. The folder they
+  # sit in stays private.
+  find "$BACKUP_DIR/stack-files" -type d -exec chmod 755 {} +
   echo "Backing up config files... OK ($STACK_FILE_COUNT)"
   BACKED_UP=$((BACKED_UP + 1))
 fi
