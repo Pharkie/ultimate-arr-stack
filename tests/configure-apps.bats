@@ -64,7 +64,21 @@ setup() {
     # The section talks to Seerr on the bridge. Demanding gluetun (the
     # default for an unlisted section) would refuse to run it during a VPN
     # outage — the one time nothing else in the stack can be configured.
-    run grep -nE '^\s*seerr\)\s+REQUIRED_CONTAINERS="seerr"' "$SCRIPT"
+    run grep -nE '^\s*seerr\)\s+REQUIRED_CONTAINERS="\$\{SEERR_CONTAINER\}"' "$SCRIPT"
+    assert_success
+}
+
+# Seerr writes its API key at first start, before the setup wizard has made
+# the admin user the key acts as, so the key on its own proves nothing: every
+# settings call answers 403 until the wizard is done (issue #98). The section
+# must ask /settings/public, which needs no key, before its first settings call.
+@test "the Seerr section checks the wizard has finished before reading settings" {
+    local public_line read_line
+    public_line=$(grep -n 'api_get "${BASE}/api/v1/settings/public")' "$SCRIPT" | head -1 | cut -d: -f1)
+    read_line=$(grep -n 'api_get "${BASE}/api/v1/settings/metadatas"' "$SCRIPT" | head -1 | cut -d: -f1)
+    [ -n "$public_line" ] && [ -n "$read_line" ]
+    [ "$public_line" -lt "$read_line" ]
+    run grep -n 'if \[\[ "$initialized" == "false" \]\]; then' "$SCRIPT"
     assert_success
 }
 

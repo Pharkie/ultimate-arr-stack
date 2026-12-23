@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **`configure-apps.sh` no longer fails on a Seerr whose setup wizard hasn't run** (issue #98, from VsevolodGolovanov). Seerr writes its API key at first start, but the key acts as the admin account the wizard creates, so until then every settings call answers 403 and the script reported "could not read metadata providers". It now asks Seerr's public settings whether the wizard has finished, and if not, says so and tells you to re-run with `--only seerr` afterwards. `SEERR_CONTAINER` and `SEERR_PORT` point the section at a throwaway Seerr, as `BAZARR_CONTAINER` does for Bazarr.
+- **The Seerr setup steps follow its first-run wizard** (`docs/APP-CONFIG.md` 4.7, `docs/APP-CONFIG-QUICK.md` step 4): choose Jellyfin, sign in, libraries, Radarr and Sonarr, Finish Setup, then Jellyfin's External URL, which the wizard doesn't ask for.
+
 ### Added
 - **Private Internet Access works: `VPN_REGIONS` sets gluetun's server region** (PR #97, from frankkienl). Gluetun knows PIA's servers only by region, so `VPN_COUNTRIES` could never select one, and gluetun stopped at start. `VPN_REGIONS` maps to `SERVER_REGIONS` and is empty by default: for Surfshark, NordVPN and AirVPN a region is a continent, and Mullvad and ProtonVPN have none, so a country name there stops gluetun too. PIA users empty `VPN_COUNTRIES` and set `VPN_REGIONS` (`.env.example`, `docs/SETUP.md`).
 

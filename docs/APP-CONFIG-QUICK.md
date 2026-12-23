@@ -101,20 +101,21 @@ Config (⚙️) → Folders → set **absolute paths**:
 1. Indexers (left sidebar) → + → search by name → add your torrent indexers
 2. If using Usenet: add a Usenet indexer the same way (e.g., NZBGeek, DrunkenSlug)
 
-### 4. Seerr — Connect to Jellyfin and *arrs
+### 4. Seerr — Run its setup wizard
 
-1. Open `http://NAS_IP:5055`
-2. Sign in with Jellyfin: URL `http://jellyfin:8096`, enter your Jellyfin credentials
-3. Settings → Jellyfin → set **External URL** to `http://jellyfin.lan` (or `http://NAS_IP:8096`) — makes "Play on Jellyfin" links work in your browser
-4. Settings → Services → Add Radarr:
-   - Hostname: `radarr`, Port: `7878`, Quality Profile: your choice ([Configarr](UTILITIES.md#configarr-setup)'s is `UHD Bluray + WEB`; the built-in `Ultra-HD` is 4K-only)
-   - External URL: `http://radarr.lan` (or `http://NAS_IP:7878`)
-5. Settings → Services → Add Sonarr:
-   - Hostname: `sonarr`, Port: `8989`, Quality Profile: your choice (Configarr's is `WEB-2160p`)
-   - External URL: `http://sonarr.lan` (or `http://NAS_IP:8989`)
-6. Settings → Jellyfin → toggle **Movies** and **TV** on → Save
-7. Click **Sync Libraries** then **Start Scan**
-8. Re-run `./scripts/configure-apps.sh --only seerr` — it can only reach Seerr once the wizard has run, and it sets series metadata to TVDB so the seasons Seerr offers are the ones Sonarr fetches ([why](APP-CONFIG.md#47-seerr-request-manager))
+Open `http://NAS_IP:5055`. Seerr walks you through four steps:
+
+1. **Choose Server Type:** click **Configure Jellyfin**.
+2. **Sign In:** **Jellyfin URL** `jellyfin`, **Port** `8096`, **Use SSL** off, **URL Base** empty, an **Email Address** for your Seerr account, and your Jellyfin admin username and password → **Sign In**. That account becomes Seerr's admin.
+3. **Configure Media Server:** click **Sync Libraries**, toggle **Movies** and **TV** on, then **Start Scan** (it carries on in the background) → **Continue**. Continue stays greyed out until a library is on.
+4. **Configure Services:** add Radarr and Sonarr, then **Finish Setup**:
+   - Radarr: Hostname `radarr`, Port `7878`, Quality Profile your choice ([Configarr](UTILITIES.md#configarr-setup)'s is `UHD Bluray + WEB`; the built-in `Ultra-HD` is 4K-only), External URL `http://radarr.lan` (or `http://NAS_IP:7878`)
+   - Sonarr: Hostname `sonarr`, Port `8989`, Quality Profile your choice (Configarr's is `WEB-2160p`), External URL `http://sonarr.lan` (or `http://NAS_IP:8989`)
+
+Then:
+
+5. Settings → Jellyfin → set **External URL** to `http://jellyfin.lan` (or `http://NAS_IP:8096`) → Save. The wizard doesn't ask for it, and it makes "Play on Jellyfin" links work in your browser.
+6. Re-run `./scripts/configure-apps.sh --only seerr`. Until the wizard is finished Seerr refuses the script's API key, so the first run only says the wizard is still to do. This run sets series metadata to TVDB, so the seasons Seerr offers are the ones Sonarr fetches ([why](APP-CONFIG.md#47-seerr-request-manager)).
 
 > **Hostnames, not `gluetun`:** Sonarr and Radarr sit on the `arr-stack` bridge with their own Docker DNS names, so Seerr reaches them directly. `gluetun` only works for services genuinely inside the VPN namespace — qBittorrent and SABnzbd — and it refuses connections on 8989/7878.
 
