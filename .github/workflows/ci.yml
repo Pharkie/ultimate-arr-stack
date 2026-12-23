@@ -111,9 +111,9 @@ jobs:
         run: |
           mapfile -d '' -t scripts < <(git ls-files -z '*.sh')
           rc=0
-          docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" -S warning scripts/pre-commit "${scripts[@]}" || rc=$?
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" -S warning scripts/pre-commit qbittorrent/custom-services.d/bind-vpn-interface "${scripts[@]}" || rc=$?
           case $rc in
-            0) echo "shellcheck: no warnings in scripts/pre-commit and ${#scripts[@]} tracked *.sh files" ;;
+            0) echo "shellcheck: no warnings in scripts/pre-commit, bind-vpn-interface and ${#scripts[@]} tracked *.sh files" ;;
             1) echo "::warning title=shellcheck (advisory)::warnings found; see the step log" ;;
             *) echo "::error::shellcheck did not run (exit $rc)"; exit "$rc" ;;
           esac
@@ -218,7 +218,7 @@ jobs:
               | jq -r '.services[].image'
           done | sort -u > trivy-images/images.txt
           cat trivy-images/images.txt
-      - name: Scan each image (diagnostic — findings never fail the job)
+      - name: Scan each image (findings never fail the job; an image not scanned does)
         # linux/amd64 because that is what the NAS runs. An image that can't
         # be scanned after three tries is a row that says so, not a gap.
         run: |
@@ -255,12 +255,14 @@ jobs:
           {
             echo "## trivy — compose images (linux/amd64)"
             echo
-            echo "${#images[@]} images, $unscanned not scanned. Diagnostic: nothing here fails a build. Full JSON reports are in the \`trivy-images\` artifact."
+            echo "${#images[@]} images, $unscanned not scanned. Findings don't fail a build. Full JSON reports are in the \`trivy-images\` artifact."
             echo
             echo "| image | critical | high | medium | low |"
             echo "|---|---:|---:|---:|---:|"
             printf '%s\n' "${rows[@]}"
           } | tee -a "$GITHUB_STEP_SUMMARY"  # the log too: `gh run view --log` can't see a summary
+          # Findings don't fail the job. A gap in the scan does.
+          if (( ${#images[@]} == 0 || unscanned > 0 )); then echo "::error::$unscanned of ${#images[@]} images were not scanned"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
