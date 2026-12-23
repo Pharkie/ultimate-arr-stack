@@ -5,7 +5,7 @@
 Reach your whole LAN (Pi-hole, `*.lan` domains, admin UIs, Home Assistant, the NAS) from anywhere — including hotel WiFi, mobile data, or networks behind CGNAT.
 
 **Requirements:**
-- Free [Tailscale](https://tailscale.com) account (up to 100 devices, personal use)
+- A [Tailscale](https://tailscale.com) account (free for personal use, up to 6 users)
 - The stack already deployed and running on the NAS
 
 ## 1. Create your Tailscale account
@@ -15,7 +15,7 @@ Sign up at [login.tailscale.com](https://login.tailscale.com/) — it federates 
 ## 2. Deploy the Tailscale container
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 docker compose -f docker-compose.tailscale.yml up -d
 ```
 
@@ -39,7 +39,7 @@ Three one-time settings at [login.tailscale.com/admin](https://login.tailscale.c
 
 **b) Disable key expiry on the NAS.** Same page → *Disable key expiry*. The NAS is an always-on router; you don't want it to silently disconnect every ~6 months.
 
-**c) Split DNS for `*.lan`.** Open *DNS* → *Add nameserver* → *Custom* → IP `192.168.1.10` → *Restrict to domain*: `lan` → Save. This makes `sonarr.lan`, `homeassistant.lan` etc. resolve via Pi-hole when remote.
+**c) Split DNS for `*.lan`.** Open *DNS* → *Add nameserver* → *Custom* → your NAS's IP (`NAS_IP` in `.env`) → *Restrict to domain*: `lan` → Save. This makes `sonarr.lan`, `homeassistant.lan` etc. resolve via Pi-hole when remote.
 
 > **Why split DNS?** Tailscale doesn't override your device's normal DNS unless you tell it to (we set `TS_ACCEPT_DNS=false`). The split-DNS rule says "only for `.lan` queries, ask Pi-hole" — everything else keeps using the device's normal resolver.
 
@@ -107,7 +107,7 @@ docker exec tailscale tailscale up --advertise-routes=192.168.1.0/24 --accept-ro
 ```
 The URL prints to that command's output.
 
-**Peer can ping the NAS (192.168.1.10) but not other LAN devices (192.168.1.20 etc).**
+**Peer can ping the NAS but not other LAN devices.**
 The subnet route isn't approved. Re-check step 3a — until you tick the route box in the admin console and save, only the Tailscale node itself is reachable.
 
 **`*.lan` doesn't resolve when remote.**
@@ -116,7 +116,7 @@ Split DNS isn't configured. Re-check step 3c. Verify on the client:
 # macOS
 scutil --dns | grep -A2 'domain.*lan'
 ```
-You should see a resolver with nameserver `192.168.1.10` scoped to domain `lan`.
+You should see a resolver with your NAS's IP as nameserver, scoped to domain `lan`.
 
 **Healthcheck failing in `docker ps`.**
 Normal until you complete the interactive auth in step 2. Once authenticated, the next healthcheck interval (30s) should flip to healthy.

@@ -12,7 +12,7 @@ These are already in `.env` (from `.env.example`). Edit the values for your netw
 
 ```bash
 TRAEFIK_LAN_IP=192.168.1.11    # Unused IP in your LAN range
-LAN_INTERFACE=eth0            # Network interface (check with: ip link show)
+LAN_INTERFACE=eth0            # Network interface (the word after "dev" in: ip route get 1.1.1.1)
 LAN_SUBNET=192.168.1.0/24       # Your LAN subnet
 LAN_GATEWAY=192.168.1.1         # Your router IP
 ```
@@ -40,7 +40,7 @@ The container uses a static IP with a fake MAC address (`TRAEFIK_LAN_MAC` in `.e
 > **Important:** You MUST create `traefik.yml` before deploying. If Docker can't find the file, it creates a directory instead, and Traefik fails to start.
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 
 # Create Traefik config from example
 cp traefik/traefik.yml.example traefik/traefik.yml

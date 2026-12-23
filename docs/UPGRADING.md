@@ -7,18 +7,36 @@ Already running an earlier version? There are two types of upgrades:
 
 ## Stack Updates (this repo)
 
-SSH into your NAS and pull the latest changes:
+First read the [migration notes](#migration-notes) from your version up: some have steps to do before you pull. Then:
 
 ```bash
 ssh your-username@nas-ip
-cd $NAS_STACK_DIR  # or your deployment path
+cd /volume1/docker/arr-stack  # or your folder
 
 git pull origin main
-docker compose -f docker-compose.arr-stack.yml up -d --force-recreate  # Updates AND restarts - no further steps needed
-# If you also run utilities (beszel, uptime-kuma, etc.), add -f docker-compose.utilities.yml after the first -f
+docker compose -f docker-compose.arr-stack.yml up -d --force-recreate
 ```
 
-The `--force-recreate` flag ensures containers restart with new config even if the image hasn't changed.
+The `--force-recreate` flag restarts every container, so each one also picks up changed config files.
+
+That covers the core stack only. Run the line for each of these you also use:
+
+```bash
+docker compose -f docker-compose.traefik.yml up -d       # .lan addresses
+docker compose -f docker-compose.cloudflared.yml up -d   # Cloudflare Tunnel
+docker compose -f docker-compose.tailscale.yml up -d     # Tailscale
+docker compose -f docker-compose.utilities.yml up -d     # Beszel, Uptime Kuma, duc
+```
+
+**`git pull` says "Your local changes would be overwritten"?** You edited a compose file, for example to delete the `/dev/dri` lines or to add Plex. Set your edit aside, pull, and put it back:
+
+```bash
+git stash
+git pull origin main
+git stash pop
+```
+
+If the last command says `CONFLICT`, the update changed the same lines as you. Open the file it names, look for the lines between `<<<<<<<` and `>>>>>>>`, keep the version you want, and delete the markers before you start anything.
 
 ## Container Image Updates (Sonarr, Jellyfin, etc.)
 
@@ -26,9 +44,10 @@ The compose files pin every image to a version, so newer Sonarr, Jellyfin and so
 
 ```bash
 docker compose -f docker-compose.arr-stack.yml pull
-docker compose -f docker-compose.arr-stack.yml up -d  # Restarts containers with new images - no further steps needed
-# If you also run utilities (beszel, uptime-kuma, etc.), add -f docker-compose.utilities.yml to both commands
+docker compose -f docker-compose.arr-stack.yml up -d  # Restarts containers with new images
 ```
+
+Do the same with the other compose files you use (Traefik, cloudflared, Tailscale, utilities).
 
 > **Ugreen NAS users: turn UGOS's automatic image updates off** (Docker app → Management → Image update → untick **Update detection**). It replaces containers outside compose, and it cannot rebuild the ones that share gluetun's network: it deletes them and fails to create the replacements. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md#indexers-all-unavailable-every-monday-morning-ugos-docker-auto-update).
 
@@ -38,14 +57,34 @@ docker compose -f docker-compose.arr-stack.yml up -d  # Restarts containers with
 
 ## Migration Notes
 
-When upgrading across versions, check below for any action required.
+**Read this before you pull.** `git pull` takes you straight to the newest version, however old yours is. See which one you have:
+
+```bash
+cd /volume1/docker/arr-stack  # or your folder
+git describe --tags
+```
+
+**On v1.9.0 or later:**
+1. [Back up](BACKUP.md).
+2. Read every entry below from your version up to the newest. Do what each asks for *before* its containers start, such as a backup or a config fix.
+3. Pull once and start the stack once, as in [Stack Updates](#stack-updates-this-repo) above. Ignore the pull and `up` commands in the older entries.
+4. Do what the entries ask for afterwards, such as re-running `configure-apps.sh`.
+
+**Older than v1.9.0:** go one entry at a time, from yours up to v1.9.0. The old entries move data between volumes, and that goes wrong if today's containers are already running. In each one, replace `git pull` with these two lines, using the version the entry goes *to*:
+
+```bash
+git fetch --tags
+git checkout v1.7.23
+```
+
+Keep reading this page on GitHub, because the copy on your NAS changes with each checkout. At v1.9.0, run `git checkout main` and carry on with the steps for v1.9.0 or later.
 
 ### v1.22.1 → v1.22.2
 
 Pull, then recreate Prowlarr and qBittorrent (never `--remove-orphans`). Nothing to change by hand. configarr picks up 1.43.1 the next time you run it.
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml up -d prowlarr qbittorrent
 ```
 
@@ -54,7 +93,7 @@ docker compose -f docker-compose.arr-stack.yml up -d prowlarr qbittorrent
 Only `configure-apps.sh` changed. Pull, then re-run it: on an install whose Sonarr or Radarr couldn't add SABnzbd, or whose naming is still the default, it now does both.
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 ./scripts/configure-apps.sh
 ```
 
@@ -63,7 +102,7 @@ cd $NAS_STACK_DIR && git pull
 Nothing to change by hand unless you use Private Internet Access. Pull, then let compose recreate what changed: gluetun (a new environment line) and the four services that share its network (never `--remove-orphans`):
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml up -d
 ```
 
@@ -76,7 +115,7 @@ docker compose -f docker-compose.arr-stack.yml up -d
 Nothing to change by hand. Pull, then recreate the two services (never `--remove-orphans`):
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml pull dnscrypt-proxy pihole
 docker compose -f docker-compose.arr-stack.yml up -d dnscrypt-proxy pihole
 ```
@@ -88,7 +127,7 @@ dnscrypt-proxy downloads the resolver lists' new signatures (`.minisig2`) on its
 `configure-apps.sh` now adds a `Remux 2160p` custom format to Radarr and scores it `-1000` in every profile, so Radarr no longer downloads 4K remuxes. A 4K remux averages 40 to 95 Mbps, more than a player on a 10/100 port (a Fire TV Cube 3rd gen) can stream, and about half keep Dolby Vision Profile 7, which Jellyfin transcodes to SDR for its Android TV client. Nothing to recreate:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 ./scripts/configure-apps.sh --only radarr --dry-run
 ./scripts/configure-apps.sh --only radarr
 ```
@@ -99,7 +138,7 @@ To add it by hand, follow [Radarr step 13](APP-CONFIG.md#45-radarr-movies). Film
 **Fourteen image updates.** Radarr 7 and Bazarr 1.6.3 migrate their databases on first start, and neither can go back without a backup. Stop both through compose and back up their config volumes, then pull and recreate (never `--remove-orphans`):
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 for s in radarr bazarr; do
   docker compose -f docker-compose.arr-stack.yml stop $s
   docker run --rm -v arr-stack_$s-config:/src:ro -v "$HOME":/bak alpine tar cf /bak/$s-config-backup.tar -C /src .
@@ -122,7 +161,7 @@ Radarr spends its first day refreshing every film from TMDB and re-reading every
 `configure-apps.sh` now adds the `Foreign dub first` custom format to Sonarr as well as Radarr, scored `-1000` in every profile. A release of a show that names a dub before English (`ITA.ENG`, `ita-eng`) or is marked `DUAL` is now refused, even when it has a Dolby Vision 8.1 picture. Nothing to recreate:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 ./scripts/configure-apps.sh --only sonarr --dry-run
 ./scripts/configure-apps.sh --only sonarr
 ```
@@ -143,7 +182,7 @@ Eight images change, dnscrypt-proxy gets its config from the repo, and `configur
 1. **Recreate the changed services**, each through its own compose file, and never with `--remove-orphans`. Seerr 3.5.2 fixes three security vulnerabilities whose details Seerr publishes on 15 November 2026, so don't leave it. Recreating Pi-hole takes LAN DNS and every `.lan` name down for about 35 seconds. If you keep a customised `docker-compose.arr-stack.yml`, add dnscrypt-proxy's `group_add` and mount first (below). If a TCP Port monitor of your own in Uptime Kuma has TLS on, read the Kuma note below before recreating it.
 
    ```bash
-   cd $NAS_STACK_DIR && git pull
+   cd /volume1/docker/arr-stack && git pull  # or your folder
    docker compose -f docker-compose.arr-stack.yml pull seerr jellyfin prowlarr pihole dnscrypt-proxy
    docker compose -f docker-compose.arr-stack.yml up -d --no-deps seerr jellyfin prowlarr pihole dnscrypt-proxy
    docker compose -f docker-compose.cloudflared.yml pull cloudflared
@@ -169,7 +208,7 @@ The details:
 dnscrypt-proxy's config now lives in the repo as `dnscrypt-proxy/dnscrypt-proxy.toml`, bind-mounted read-only over the copy in the `dnscrypt-config` volume. It is the image default plus `disabled_server_names = ['yunzheng-dns64']`, a DNS64 resolver in the public pool whose synthesised `64:ff9b::/96` answers nothing on a dual-stack LAN can route. `git pull` brings the file; recreating the service applies the mount:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml up -d --no-deps dnscrypt-proxy
 ```
 
@@ -199,7 +238,7 @@ That edit lives in the volume and is lost when the volume is recreated; the moun
 `configure-apps.sh` now sets each Sonarr and Radarr quality profile's **Upgrade Until Custom Format Score** to `500`, the `DV HDR10 (Profile 8.1)` score, so an 8.1 release can replace a file already on disk. Nothing to recreate. Apply it to a running stack with:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 ./scripts/configure-apps.sh --only sonarr --dry-run
 ./scripts/configure-apps.sh --only sonarr
 ./scripts/configure-apps.sh --only radarr
@@ -254,7 +293,7 @@ The seven image bumps and Seerr 3.5.2 need nothing beyond step 1. Two of the bum
 `check-vpn.sh` now says why gluetun can't get out, read from gluetun's log, and can put that into Uptime Kuma's *VPN Check is down* notice. The new lines arrive with the `git pull`; nothing to recreate. The notice is opt-in: add your cron line's push URL to `.env`, without its query, and leave the cron line as it is:
 
 ```bash
-echo 'VPN_CHECK_PUSH_URL=http://localhost:3001/api/push/YOUR_TOKEN' >> $NAS_STACK_DIR/.env
+echo 'VPN_CHECK_PUSH_URL=http://localhost:3001/api/push/YOUR_TOKEN' >> /volume1/docker/arr-stack/.env  # or your folder
 ```
 
 Home Assistant can fold a VPN outage's follow-on notices into the *VPN Check is down* notice ([HOME-ASSISTANT.md, Step 1b](HOME-ASSISTANT.md#step-1b-make-a-vpn-outage-one-notice-recommended)). Replace your automation with `docs/HOME-ASSISTANT-notifications.yaml` (keep your two `CHANGE-ME` values), and add the sensor in `docs/HOME-ASSISTANT-vpn-fold.yaml`. Check that Sonarr and Radarr's webhook has **On Health Restored** ticked: one install had it off in both, so no health warning ever cleared.
@@ -266,7 +305,7 @@ Eight image bumps. Pi-hole's gravity database migration is one-way and qBittorre
 Pass only the services you mean, each through its own compose file, and never `--remove-orphans`:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml pull pihole qbittorrent jellyfin dnscrypt-proxy
 docker compose -f docker-compose.arr-stack.yml stop pihole qbittorrent
 mkdir -p backups
@@ -295,7 +334,7 @@ configarr is opt-in and is pulled the next time you run it. Afterwards:
 One image bump. Seerr's release is security-only with no database migration, so `git pull`, then recreate it through its own compose file:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml pull seerr
 docker compose -f docker-compose.arr-stack.yml up -d --no-deps seerr   # v3.5.1
 ```
@@ -326,7 +365,7 @@ Delete `DIUN_SCHEDULE` and `DIUN_WEBHOOK_URL` from `.env`. In Home Assistant, th
 Eight image bumps. Jellyfin's and Beszel's database changes are one-way, so back up their config volumes first, with both stopped (the `up -d` below starts them again on the new images). Pass only the services you mean, each through its own compose file, and never `--remove-orphans`:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml stop jellyfin
 docker compose -f docker-compose.utilities.yml stop beszel
 mkdir -p backups
@@ -364,7 +403,7 @@ Re-run `./setup-hooks.sh` if you use the pre-commit hook. `check-vpn.sh` keeps i
 Twelve image bumps. Back up the config volumes first (Jellyfin 12.1's database migrations are one-way), then pull and recreate as usual. Pass only the services you mean to recreate, and never `--remove-orphans`:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml pull sonarr radarr prowlarr bazarr jellyfin pihole
 docker compose -f docker-compose.arr-stack.yml up -d --no-deps sonarr radarr prowlarr bazarr jellyfin pihole
 ```
@@ -381,7 +420,7 @@ Two things may need a hand:
 Recreate Seerr so it picks up its new start command:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml up -d seerr
 ```
 
@@ -396,7 +435,7 @@ Nothing to recreate; one Jellyfin setup step, described in [APP-CONFIG.md §4.1 
 Nothing to recreate. `configure-apps.sh` gained a Seerr step that points its TV and anime metadata at TVDB, so the seasons Seerr offers are the seasons Sonarr fetches. Apply it to a running stack with:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 ./scripts/configure-apps.sh --only seerr
 ```
 
@@ -411,13 +450,13 @@ Nothing to recreate: this release adds a script, tests and docs. `git pull` and 
 One image pin. Pull and recreate uptime-kuma (its data volume is small; back it up first if you like):
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.utilities.yml up -d uptime-kuma
 ```
 
 ### v1.12.2 → v1.13.0
 
-The three core compose files now pin `name: arr-stack`. If your deploy directory is already called `arr-stack` (the documented layout, `$NAS_STACK_DIR=/volume1/docker/arr-stack`) nothing changes — `git pull` and carry on. Volumes are unaffected either way; they have had explicit names since 1.7.
+The three core compose files now pin `name: arr-stack`. If your deploy directory is already called `arr-stack` (the documented layout, such as `/volume1/docker/arr-stack`) nothing changes — `git pull` and carry on. Volumes are unaffected if you come from v1.9.0 or later. From anything older, see [v1.8.0 → v1.9.0](#v180--v190) first, or every app starts blank.
 
 If your directory is called something else, the project name changes on your next `up`, and Compose will refuse to start containers whose names already belong to the old project. Two ways through:
 
@@ -440,7 +479,7 @@ CI is new (`.github/workflows/ci.yml`); nothing to do for it on the NAS.
 Jellyfin's mount widens from `/data/media` to the whole data root (read-only), so a Books library can index the `other` download lane. Pull and recreate Jellyfin:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml up -d jellyfin
 docker logs -f jellyfin 2>&1 | grep -m1 "Startup complete"   # the healthcheck goes green early on 12.0
 ```
@@ -452,7 +491,7 @@ Then, if you want audiobooks grabbed via Prowlarr to appear in Jellyfin: Dashboa
 Two routine image bumps and one folder fix. Pull, recreate the two bumped containers, re-run the script:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 docker compose -f docker-compose.arr-stack.yml up -d flaresolverr
 docker compose -f docker-compose.cloudflared.yml up -d cloudflared   # only if you run the tunnel
 ./scripts/configure-apps.sh
@@ -465,7 +504,7 @@ The script corrects SABnzbd's `other` category, which 1.12.0 created with an emp
 No compose changes. Pull, then re-run the configuration script — it is what changed:
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 ./scripts/configure-apps.sh --dry-run   # shows exactly what would change
 ./scripts/configure-apps.sh
 ```
@@ -481,7 +520,7 @@ Hardening against poisoned public-indexer results, a `--dry-run` that works, and
 #### 1. Pull
 
 ```bash
-cd $NAS_STACK_DIR && git pull
+cd /volume1/docker/arr-stack && git pull  # or your folder
 ```
 
 #### 2. Jellyfin: fix the preset before 12.0 starts
@@ -522,6 +561,91 @@ Two new steps: qBittorrent's executable exclusion list (`*.exe`, `*.scr`, … re
 
 Using public torrent indexers? Read the note in [APP-CONFIG.md § 4.6](APP-CONFIG.md#46-prowlarr-indexer-manager) on what hit this stack and how to rank them. `scripts/scan-executables.sh` reports any executables already sitting under `/data`; [MAINTENANCE.md](MAINTENANCE.md#executable-scan) has the cron line.
 
+### v1.8.0 → v1.9.0
+
+Docker volumes now have fixed names that start with `arr-stack_`. Before, they started with the name of your folder.
+
+**Is your folder called `arr-stack`?** Then nothing changes: pull and carry on. If it isn't, copy your settings across, or every app starts blank.
+
+1. Look up the old names:
+
+   ```bash
+   docker volume ls -q | grep _sonarr-config
+   ```
+
+   `ultimate-arr-stack_sonarr-config` means your old prefix is `ultimate-arr-stack`.
+
+2. Check out this version. Download what you need, because removing the containers stops Pi-hole. Then remove the containers (your volumes stay). Put your own prefix in the first line:
+
+   ```bash
+   OLD=ultimate-arr-stack
+   docker pull alpine
+   docker compose -f docker-compose.arr-stack.yml pull
+   for f in docker-compose.utilities.yml docker-compose.traefik.yml docker-compose.arr-stack.yml; do docker compose -p "$OLD" -f "$f" down; done
+   ```
+
+3. Copy each volume to its new name. Run this in the same terminal:
+
+   ```bash
+   for v in $(docker volume ls -q | grep "^${OLD}_"); do
+     new="arr-stack_${v#"${OLD}_"}"
+     docker volume create "$new" >/dev/null
+     docker run --rm -v "$v":/from:ro -v "$new":/to alpine \
+       sh -c 'if [ -n "$(ls -A /to)" ]; then echo "SKIPPED, not empty"; exit 1; fi; cp -a /from/. /to/' \
+       && echo "copied: $new" || echo "NOT copied: $new"
+   done
+   ```
+
+   `NOT copied ... not empty` means you already started a newer version, and that volume is the blank one it made. If you're sure of that, delete it with `docker volume rm` and its name, then run the loop again.
+
+4. Start the stack. Compose warns that the volumes were "not created by Docker Compose", which is harmless:
+
+   ```bash
+   docker compose -f docker-compose.arr-stack.yml up -d
+   ```
+
+   If you use Traefik or the utilities, start them the same way with their own files. Check that your apps still have their settings. The old volumes are still there: delete them only when everything works.
+
+### v1.7.22 → v1.7.23
+
+Sonarr and Radarr moved off the VPN, so they keep working when it reconnects. They only talk to TV and film databases and to your other apps. Prowlarr and the download clients stay behind the VPN.
+
+The apps' addresses for each other change. Those are stored inside the apps, so you set them by hand.
+
+1. [Back up](BACKUP.md), then check out this version and start it:
+
+   ```bash
+   docker compose -f docker-compose.arr-stack.yml up -d
+   ```
+
+   If it says `port is already allocated`, run it again: the VPN container was still holding Sonarr's port.
+
+2. Change these in each app's web page. Press **Test** before you save each one:
+
+   | In this app | Setting | New value |
+   |---|---|---|
+   | Sonarr and Radarr | Settings → Download Clients → qBittorrent | host `gluetun`, port `8085` |
+   | Sonarr and Radarr | Settings → Download Clients → SABnzbd | host `gluetun`, port `8080` |
+   | Prowlarr | Settings → Apps → Sonarr | Prowlarr Server `http://gluetun:9696`, Sonarr Server `http://172.20.0.10:8989` |
+   | Prowlarr | Settings → Apps → Radarr | Prowlarr Server `http://gluetun:9696`, Radarr Server `http://172.20.0.11:7878` |
+   | Bazarr | Settings → Sonarr | host `sonarr`, port `8989` |
+   | Bazarr | Settings → Radarr | host `radarr`, port `7878` |
+   | Seerr | Settings → Services → Sonarr | host `sonarr`, port `8989` |
+   | Seerr | Settings → Services → Radarr | host `radarr`, port `7878` |
+   | Uptime Kuma, if you use it | the Sonarr and Radarr monitors | `http://sonarr:8989` and `http://radarr:7878` |
+
+   Prowlarr needs the numbers because it can't look up the other apps by name. FlareSolverr stays at `localhost:8191` in Prowlarr.
+
+3. If you use `.lan` addresses: `docker restart traefik`.
+
+4. Check that downloads are still behind the VPN. This must print the VPN's address, not your home one:
+
+   ```bash
+   docker exec qbittorrent curl -s ifconfig.me
+   ```
+
+To go back: `git checkout v1.7.22`, run the same `up -d`, and put the old values back (`localhost` in Sonarr, Radarr and Prowlarr; `gluetun` in Bazarr and Seerr).
+
 ### v1.7.9 → v1.7.10
 
 Docs-only fix. No migration needed — just `git pull`.
@@ -535,7 +659,7 @@ Fixes Pi-hole startup failure on multi-volume NAS setups (#16) and adds `NAS_STA
 #### 1. Pull and redeploy
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 git pull origin main
 docker compose -f docker-compose.arr-stack.yml up -d --force-recreate
 ```
@@ -576,7 +700,7 @@ Fixes `.lan` DNS resolution inside VPN-tunneled containers, adds a script to fix
 #### 1. Pull and redeploy
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 git pull origin main
 docker compose -f docker-compose.arr-stack.yml up -d --force-recreate
 ```
@@ -633,7 +757,7 @@ Container rename: `jellyseerr` → `seerr` (completes the Seerr rebrand from v1.
 #### 1. Pull and redeploy
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 git pull origin main
 ```
 
@@ -670,7 +794,7 @@ Infrastructure cleanup and backup consolidation.
 #### 1. Pull and redeploy
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 git pull origin main
 docker compose -f docker-compose.arr-stack.yml up -d --force-recreate
 docker compose -f docker-compose.traefik.yml up -d --force-recreate
@@ -712,7 +836,7 @@ sudo chown -R 1000:1000 /volume1/data/media /volume1/data/torrents /volume1/data
 #### 2. Pull and redeploy
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 git pull origin main
 docker compose -f docker-compose.arr-stack.yml up -d --force-recreate
 ```
@@ -869,7 +993,8 @@ rm -f traefik/acme.json
 The old name was confusing - implied Traefik was required for Core setup. The network is used by all services.
 
 ```bash
-cd $NAS_STACK_DIR && \
+# Use your own folder in the first line
+cd /volume1/docker/arr-stack && \
 git pull origin main && \
 docker compose -f docker-compose.arr-stack.yml down && \
 docker compose -f docker-compose.utilities.yml down 2>/dev/null; \
@@ -895,7 +1020,8 @@ echo "Migration complete"
 Run the full migration as a single chained command to minimize DNS downtime:
 
 ```bash
-cd $NAS_STACK_DIR && \
+# Use your own folder in the first line
+cd /volume1/docker/arr-stack && \
 git pull origin main && \
 docker compose -f docker-compose.arr-stack.yml down && \
 docker compose -f docker-compose.utilities.yml down 2>/dev/null; \
@@ -918,8 +1044,8 @@ echo "Migration complete"
 
 | Feature | What it does |
 |---------|--------------|
-| Jellyfin discovery ports | Apps auto-detect Jellyfin on LAN (7359/udp, 1900/udp) |
-| "Adding More Services" docs | Example for adding Lidarr, Readarr, etc. |
+| Jellyfin discovery ports | Apps auto-detect Jellyfin on LAN (7359/udp) |
+| "Adding More Services" docs | Example for adding Lidarr |
 
 **Documentation improvements:**
 

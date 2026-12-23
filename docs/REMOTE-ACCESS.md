@@ -16,7 +16,7 @@ Cloudflare Tunnel lets you access services from outside your home without openin
 **1. Login to Cloudflare (run on NAS via SSH):**
 
 ```bash
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 mkdir -p cloudflared
 sudo chown -R 65532:65532 cloudflared/   # NAS ACLs override POSIX perms; 65532 is cloudflared's nonroot UID inside the container
 docker run --rm -v ./cloudflared:/home/nonroot/.cloudflared cloudflare/cloudflared tunnel login
@@ -65,12 +65,30 @@ docker run --rm -v ./cloudflared:/home/nonroot/.cloudflared cloudflare/cloudflar
 
 > If either command errors with `An A, AAAA, or CNAME record with that host already exists`, Cloudflare auto-created a record for that hostname (commonly the apex) when you added the domain. Delete the existing record in Cloudflare dashboard → DNS → Records, then re-run the failing command.
 
+**5. Take `cert.pem` off the NAS:**
+
+`cert.pem` can change DNS for your whole domain. The tunnel runs without it, so don't leave it on the NAS. To keep a copy, print it and paste it into your password manager:
+
+```bash
+sudo cat cloudflared/cert.pem
+```
+
+Then delete it:
+
+```bash
+sudo rm cloudflared/cert.pem
+```
+
+If you need it later, to add another DNS route, repeat step 1 to get a new one.
+
+> **Tunnel already running from before?** [Update the stack](UPGRADING.md) and recreate cloudflared before you delete the file. Older versions used it for the tunnel's health check.
+
 ## Update Traefik Config
 
 Copy the example configs and customize with your domain:
 
 ```bash
-# Copy example configs
+# Copy example configs. Skip a line if you already have that file.
 cp traefik/traefik.yml.example traefik/traefik.yml
 cp traefik/dynamic/vpn-services.yml.example traefik/dynamic/vpn-services.yml
 ```
@@ -86,6 +104,40 @@ seerr:
 ```
 
 > **Note:** The `.yml` files are gitignored. Your customized configs won't be overwritten when you `git pull` updates.
+
+**Already had `traefik/traefik.yml`?** Check that its `web` section has the `forwardedHeaders` lines, and add them if not. They let Traefik see visitors' real addresses instead of the tunnel's:
+
+```yaml
+entryPoints:
+  web:
+    address: ":80"
+    forwardedHeaders:
+      trustedIPs:
+        - "172.20.0.12/32"
+```
+
+Next, set these two in `.env`. They give the Traefik dashboard its address and login:
+
+- `DOMAIN`: your domain, for example `DOMAIN=example.com`
+- `TRAEFIK_DASHBOARD_AUTH`: the comment above it in `.env` shows how to make one
+
+Restart Traefik so it reads all of this:
+
+```bash
+docker compose -f docker-compose.traefik.yml up -d --force-recreate
+```
+
+**Tell Jellyfin about the proxies.** Without this, Jellyfin treats every visitor from the internet as if they were at home. In Jellyfin, go to **Dashboard** → **Networking**, set **Known proxies** to this and save:
+
+```text
+172.20.0.2, 172.20.0.12
+```
+
+Both are needed: the first is Traefik, the second is the tunnel. Then restart Jellyfin:
+
+```bash
+docker restart jellyfin
+```
 
 ## Deploy + remote access
 
@@ -134,7 +186,7 @@ ingress:
   - service: http_status:404
 ```
 
-Add DNS records for the new hostnames:
+Add DNS records for the new hostnames. This needs `cert.pem`, so repeat step 1 first and delete the file again afterwards:
 ```bash
 docker run --rm -v ./cloudflared:/home/nonroot/.cloudflared cloudflare/cloudflared tunnel route dns nas-tunnel homeassistant.yourdomain.com
 ```
