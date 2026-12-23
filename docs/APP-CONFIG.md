@@ -359,7 +359,7 @@ Open `http://NAS_IP:5055`. A first-run wizard walks you through four steps:
 
 After the wizard:
 
-5. **Set Jellyfin External URL:** Settings → Jellyfin → **External URL:** `http://jellyfin.lan` (or `http://NAS_IP:8096`) → Save. The wizard doesn't ask for it, and it makes "Play on Jellyfin" links work in your browser.
+5. **Set Jellyfin External URL:** Settings → Jellyfin → **External URL:** `http://jellyfin.lan` (or `http://NAS_IP:8096`) → Save. Skip this if you filled it in during the wizard. It makes "Play on Jellyfin" links work in your browser.
 6. **Take series metadata from TVDB:** Settings → Metadata → set both **TV Series** and **Anime** to **TheTVDB** → Save. `configure-apps.sh` does this for you once the wizard is finished (`--only seerr` to run just that step).
 
 > **Why libraries matter:** Without this, Seerr doesn't know what's already in your Jellyfin library. Movies and shows will stay stuck at "Requested" even after they're downloaded and playable.

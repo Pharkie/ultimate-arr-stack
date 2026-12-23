@@ -510,3 +510,41 @@ service_json() {
     assert_output "      trustedIPs:
         - \"$ip/32\""
 }
+
+# qbit_wait TUNNEL_AT: run qbittorrent's rendered start-up script on a stubbed
+# clock, with the tunnel up from second TUNNEL_AT. The plain route always works,
+# as it does at boot before gluetun raises its firewall.
+qbit_wait() {
+    require_arch_tools
+    local bin="$BATS_TEST_TMPDIR/bin" script
+    mkdir -p "$bin"
+    echo 0 > "$BATS_TEST_TMPDIR/clock"
+    script=$(service_json docker-compose.arr-stack.yml qbittorrent "s['entrypoint'][2].replace('\$\$', '\$')")
+    printf '#!/bin/bash\ncat "%s"\n' "$BATS_TEST_TMPDIR/clock" > "$bin/cut"
+    printf '#!/bin/bash\necho $(($(cat "%s") + $1)) > "%s"\n' "$BATS_TEST_TMPDIR/clock" "$BATS_TEST_TMPDIR/clock" > "$bin/sleep"
+    cat > "$bin/curl" <<STUB
+#!/bin/bash
+[[ " \$* " == *" --interface tun0 "* ]] || { echo "LEAK: went out by the plain route"; exit 0; }
+[ "\$(cat "$BATS_TEST_TMPDIR/clock")" -ge $1 ]
+STUB
+    chmod +x "$bin"/*
+    PATH="$bin:$PATH" run sh -c "${script/exec \/init/echo started}"
+}
+
+@test "qbittorrent waits for the tunnel, never the plain route, and starts in the end" {
+    qbit_wait 90
+    assert_success
+    refute_output --partial "LEAK"
+    assert_output --partial "waited 90s for the tunnel"
+    assert_output --partial "started"
+
+    qbit_wait 100000
+    assert_success
+    refute_output --partial "LEAK"
+    assert_output --partial "no way out by the tunnel after 3 minutes; starting anyway"
+    assert_output --partial "started"
+}
+
+@test ".env.example makes compose refuse --remove-orphans" {
+    grep -qx 'COMPOSE_IGNORE_ORPHANS=true' "$REPO_ROOT/.env.example"
+}

@@ -253,19 +253,21 @@ services:
     # source address, gets no answer, and waits out the kernel's SYN retries,
     # about 2 minutes, before qBittorrent starts (23 Dec 2026). Each short try
     # here opens a fresh connection, so the first one after the tunnel is up
-    # gets through. With no way out after about 2 minutes it starts anyway.
+    # gets through. It must go out by tun0: for a moment at boot, before gluetun
+    # raises its firewall, the plain route works and would show your home IP.
+    # With no way out after about 3 minutes it starts anyway.
     # exec, because s6-overlay's /init must run as PID 1.
     entrypoint:
       - /bin/sh
       - -c
       - |
-        n=0
-        until curl -s -o /dev/null --connect-timeout 3 --max-time 6 https://ghcr.io/v2/; do
-          n=$$((n + 1))
-          if [ "$$n" -ge 24 ]; then echo "[vpn-wait] no way out after 24 tries; starting anyway"; break; fi
+        up() { cut -d. -f1 /proc/uptime; }
+        start=$$(up)
+        until curl -s -o /dev/null --interface tun0 --connect-timeout 3 --max-time 6 https://ghcr.io/v2/; do
+          if [ $$(($$(up) - start)) -ge 180 ]; then echo "[vpn-wait] no way out by the tunnel after 3 minutes; starting anyway"; break; fi
           sleep 2
         done
-        [ "$$n" -gt 0 ] && echo "[vpn-wait] waited $$n tries for the tunnel"
+        echo "[vpn-wait] waited $$(($$(up) - start))s for the tunnel"
         exec /init
     volumes:
       - qbittorrent-config:/config

@@ -8,6 +8,8 @@ Deploy additional utilities for monitoring and NAS optimization:
 docker compose -f docker-compose.utilities.yml up -d
 ```
 
+> **On ARM (a Raspberry Pi, some NASes):** duc has no ARM version and restarts forever. Leave it out: `docker compose -f docker-compose.utilities.yml up -d --scale duc=0`
+
 > **beszel-agent keeps restarting?** That's normal until you give it a key: see [Beszel Setup](#beszel-setup).
 
 | Service | Description | Access |
@@ -23,7 +25,7 @@ docker compose -f docker-compose.utilities.yml up -d
 
 ## Uptime Kuma Setup
 
-Uptime Kuma monitors service health. After first launch, open http://NAS_IP:3001 (or http://uptime.lan) and create an admin account.
+Uptime Kuma monitors service health. After first launch, open http://NAS_IP:3001 (or http://uptime.lan), choose **SQLite** when it asks for a database, and create an admin account. Do this before you run any command below: they damage a Kuma that isn't set up yet.
 
 **Adding monitors**: Uptime Kuma has no API — configure monitors through the web UI or directly via SQLite:
 

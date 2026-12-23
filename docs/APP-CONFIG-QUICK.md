@@ -114,7 +114,7 @@ Open `http://NAS_IP:5055`. Seerr walks you through four steps:
 
 Then:
 
-5. Settings → Jellyfin → set **External URL** to `http://jellyfin.lan` (or `http://NAS_IP:8096`) → Save. The wizard doesn't ask for it, and it makes "Play on Jellyfin" links work in your browser.
+5. Settings → Jellyfin → set **External URL** to `http://jellyfin.lan` (or `http://NAS_IP:8096`) → Save. Skip this if you filled it in during the wizard. It makes "Play on Jellyfin" links work in your browser.
 6. Re-run `./scripts/configure-apps.sh --only seerr`. Until the wizard is finished Seerr refuses the script's API key, so the first run only says the wizard is still to do. This run sets series metadata to TVDB, so the seasons Seerr offers are the ones Sonarr fetches ([why](APP-CONFIG.md#47-seerr-request-manager)).
 
 > **Hostnames, not `gluetun`:** Sonarr and Radarr sit on the `arr-stack` bridge with their own Docker DNS names, so Seerr reaches them directly. `gluetun` only works for services genuinely inside the VPN namespace — qBittorrent and SABnzbd — and it refuses connections on 8989/7878.
