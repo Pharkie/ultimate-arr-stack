@@ -46,6 +46,8 @@ set -euo pipefail
 #   - python3 and curl available
 #   - HA_WEBHOOK_URL in .env (see docs/HOME-ASSISTANT.md) for --post
 #
+# Exit status: 1 when Sonarr or Radarr could not be read. The notice says so.
+#
 # What it reports, each with the title, who asked, how long ago, and what to do:
 #   - Seerr approved a request but never handed it to Sonarr/Radarr, or marked
 #     it FAILED (the hand-off did not go through).
@@ -200,9 +202,10 @@ NOTICE_FILE=$(mktemp)
 trap 'rm -f "$NOTICE_FILE"' EXIT
 
 # --- Main check (python3 for JSON processing) ---
+PY_STATUS=0
 python3 - "$VERBOSE" "$TEST" "$APPLY" "$SEERR_KEY" "$SONARR_KEY" "$RADARR_KEY" "$PROWLARR_KEY" \
   "$NOTICE_FILE" "$NAS_STACK_DIR" "$STUCK_DAYS" "$MOVIE_STUCK_DAYS" "$MAX_SEARCHES" "$SEARCH_PAUSE" \
-  "$RUNTIME_TOLERANCE" << 'PYEOF'
+  "$RUNTIME_TOLERANCE" << 'PYEOF' || PY_STATUS=$?
 import json, re, subprocess, sys, time, unicodedata, urllib.parse
 from datetime import datetime, timezone
 
@@ -437,6 +440,7 @@ def prowlarr_releases(titles):
             found.append(name)
     return found
 
+unread = []     # apps that could not be read
 findings = []   # dicts: app, title, who, when, diagnosis
 seen = set()    # one line per (problem, thing), however many requests point at it
 
@@ -529,6 +533,7 @@ if SONARR_KEY:
     series_all = api_get(SONARR, "/api/v3/series")
     if series_all is None:
         print(f"  ✗ Failed to fetch Sonarr's series; {len(tv_candidates)} TV request(s) not checked")
+        unread.append("Sonarr")
         series_all = []
         tv_candidates = []
     series_by_id = {s["id"]: s for s in series_all}
@@ -664,7 +669,7 @@ if SONARR_KEY:
                     f"{shown} aired {aired} and Sonarr has never grabbed {them}: {why}",
                     key=("Sonarr-never", series["id"], tuple(codes)))
 
-    if len(findings) == sonarr_before:
+    if len(findings) == sonarr_before and "Sonarr" not in unread:
         print("  - nothing stuck" if tv_candidates else "  - no TV requests old enough to check")
 
     # Cheap sweep: a monitored series whose seasons are all unmonitored can
@@ -769,6 +774,11 @@ elif tv_candidates:
 if RADARR_KEY:
     print("\n--- Radarr ---")
     radarr_before = len(findings)
+    # Without this, an app that is down looks like one that lost every film
+    if api_get(RADARR, "/api/v3/system/status") is None:
+        print(f"  ✗ Radarr did not answer; {len(movie_candidates)} movie request(s) not checked")
+        unread.append("Radarr")
+        movie_candidates = []
     for req in movie_candidates:
         who, when = requester(req), ago(days_since(req.get("createdAt")))
         movie = api_get(RADARR, f"/api/v3/movie/{service_id(req)}")
@@ -866,7 +876,7 @@ if RADARR_KEY:
         add_finding("Radarr", title, who, when,
                     f"In Radarr {plural(in_radarr, 'day')}, {since}, never grabbed: {why}",
                     key=("Radarr-never", movie["id"]))
-    if len(findings) == radarr_before:
+    if len(findings) == radarr_before and "Radarr" not in unread:
         print("  - nothing stuck")
 elif movie_candidates:
     print("\n--- Radarr ---")
@@ -913,10 +923,22 @@ elif findings:
 else:
     notice = None
 
+if unread:
+    text = f"{' and '.join(unread)} could not be read, so this check is incomplete."
+    print(f"NOT CHECKED: {', '.join(unread)}")
+    if notice is None:
+        notice = {"title": "Stuck-request check: incomplete", "message": text + " Check that it is running.",
+                  "level": "info", "tag": "stuck-requests"}
+    else:
+        notice["message"] += "\n" + text
+
 if notice is not None:
     with open(NOTICE_FILE, "w") as fh:
         json.dump(notice, fh, ensure_ascii=False)
+sys.exit(3 if unread else 0)
 PYEOF
+# 3 means an app could not be read, so part of the check did not happen
+if [[ "$PY_STATUS" -ne 0 && "$PY_STATUS" -ne 3 ]]; then exit 1; fi
 
 # --- Home Assistant notice ---
 if [[ ! -s "$NOTICE_FILE" ]]; then
@@ -945,3 +967,5 @@ if [[ -f "$LOG_FILE" ]]; then
     tail -n "$MAX_LOG_LINES" "$LOG_FILE" > "$TMPLOG" && mv "$TMPLOG" "$LOG_FILE"
   fi
 fi
+
+if [[ "$PY_STATUS" -ne 0 ]]; then exit 1; fi
