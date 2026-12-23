@@ -40,7 +40,7 @@ Nothing else to do here. The script manages a subtitle profile named **English**
 
 ```bash
 # SSH to your NAS:
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 
 # Use the qBittorrent password you set in Step 1:
 QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh
