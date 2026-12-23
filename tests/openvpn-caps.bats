@@ -69,7 +69,7 @@ setup() {
 }
 
 teardown() {
-    [[ -n "${SERVER:-}" ]] && docker rm -f "$SERVER" &>/dev/null
+    [[ -n "${SERVER:-}" ]] && docker rm -f "$SERVER" "$SERVER-client" &>/dev/null
     [[ -n "${NET:-}" ]] && docker network rm "$NET" &>/dev/null
     return 0
 }
@@ -111,4 +111,45 @@ run_client() {
     run run_client "${without_setuid[@]}"
     assert_output --partial "setuid('nobody') failed: Operation not permitted"
     refute_output --partial "Initialization Sequence Completed"
+}
+
+# Brings a tunnel up in the background, then sends OpenVPN a stop signal as
+# root, which is what gluetun does to rebuild a dead tunnel. By then OpenVPN
+# runs as another user, so root needs KILL. gluetun itself uses SIGKILL, which
+# the kernel ignores for a container's own PID 1, so this sends SIGTERM: the
+# permission needed is the same.
+stop_running_client() {
+    local -a caps=()
+    local c i
+    for c in "$@"; do caps+=(--cap-add "$c"); done
+
+    docker run -d --name "$SERVER-client" --network "$NET" --cap-drop ALL "${caps[@]}" \
+        --device /dev/net/tun:/dev/net/tun -v "$BATS_TEST_TMPDIR:/etc/ovpn:ro" \
+        --entrypoint /usr/sbin/openvpn2.6 "$IMAGE" \
+        --remote "$SERVER" 1194 --dev tun --proto udp \
+        --ifconfig 10.9.0.2 10.9.0.1 --secret /etc/ovpn/static.key \
+        --cipher AES-256-CBC --user nobody --verb 3 >/dev/null || return 2
+    for i in $(seq 1 30); do
+        docker logs "$SERVER-client" 2>&1 | grep -q "Initialization Sequence Completed" && break
+        [[ "$i" -lt 30 ]] || { echo "the tunnel never came up"; return 2; }
+        sleep 1
+    done
+    docker exec -u 0 "$SERVER-client" sh -c 'kill -TERM 1' 2>&1
+}
+
+@test "a running OpenVPN can be stopped with the capabilities the compose file grants" {
+    run stop_running_client $CAPS
+    assert_success
+    run timeout 15 docker wait "$SERVER-client"
+    assert_success
+}
+
+@test "and not without KILL, so the check above can actually fail" {
+    local without_kill=()
+    local c
+    for c in $CAPS; do [[ "$c" == "KILL" ]] || without_kill+=("$c"); done
+
+    run stop_running_client "${without_kill[@]}"
+    assert_failure 1
+    assert_output --partial "not permitted"
 }

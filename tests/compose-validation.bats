@@ -454,3 +454,59 @@ mutate_one_line() {
     assert_failure 1
     assert_line "FAIL no file defines the arr-stack network (only external references), so nothing was checked"
 }
+
+# --- Settings that are easy to lose and silent when they go -------------------
+
+# service_json FILE SERVICE PYTHON-EXPRESSION (s = the rendered service)
+# Extra VAR=value arguments are set in the environment, which beats --env-file.
+service_json() {
+    local file="$1" svc="$2" expr="$3"
+    shift 3
+    env "$@" docker compose -f "$REPO_ROOT/$file" --env-file "$TEST_DIR/fixtures/.env.test" \
+        config --format json \
+        | python3 -c "import json,sys; s=json.load(sys.stdin)['services']['$svc']; print($expr)"
+}
+
+@test "root supervisors that stop an app running as another user have KILL" {
+    # cap_drop: ALL takes away root's right to signal another user's process.
+    # Without KILL the stop request is refused: these apps are killed outright,
+    # and gluetun waits forever for the OpenVPN it is trying to restart.
+    require_arch_tools
+    local svc missing=""
+    for svc in gluetun pihole qbittorrent sabnzbd sonarr prowlarr radarr bazarr; do
+        [[ "$(service_json docker-compose.arr-stack.yml "$svc" "'KILL' in s['cap_add']")" == "True" ]] \
+            || missing+=" $svc"
+    done
+    [[ -z "$missing" ]] || fail "no KILL in cap_add:$missing"
+}
+
+@test "cloudflared's healthcheck asks its own metrics server for a live connection" {
+    require_arch_tools
+    local addr
+    addr=$(service_json docker-compose.cloudflared.yml cloudflared \
+        "s['command'][s['command'].index('--metrics')+1]")
+    [[ -n "$addr" ]]
+    run service_json docker-compose.cloudflared.yml cloudflared "' '.join(s['healthcheck']['test'])"
+    assert_output "CMD cloudflared tunnel --metrics $addr ready"
+}
+
+@test "duc measures /volume1 unless DUC_SCAN_PATH names another folder" {
+    require_arch_tools
+    local mounts="' '.join(v['source']+':'+v['target'] for v in s['volumes'])"
+    run service_json docker-compose.utilities.yml duc "$mounts"
+    assert_output --partial "/volume1:/scan/volume1 "
+    run service_json docker-compose.utilities.yml duc "$mounts" DUC_SCAN_PATH=/srv/data
+    assert_output --partial "/srv/data:/scan/srv/data "
+    refute_output --partial "volume1"
+}
+
+@test "traefik believes forwarded addresses from cloudflared, and only from it" {
+    require_arch_tools
+    local ip
+    ip=$(service_json docker-compose.cloudflared.yml cloudflared "s['networks']['arr-stack']['ipv4_address']")
+    [[ -n "$ip" ]]
+    run awk '/^ *#/{next} /^    forwardedHeaders:/{f=1;next} f&&/^    [a-zA-Z]|^[a-zA-Z]/{exit} f&&NF' \
+        "$REPO_ROOT/traefik/traefik.yml.example"
+    assert_output "      trustedIPs:
+        - \"$ip/32\""
+}

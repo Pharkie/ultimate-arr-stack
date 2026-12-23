@@ -208,7 +208,7 @@ services:
       arr-stack:
         ipv4_address: 172.20.0.14
     volumes:
-      - /volume1:/scan/volume1:ro      # NAS data (read-only)
+      - ${DUC_SCAN_PATH:-/volume1}:/scan${DUC_SCAN_PATH:-/volume1}:ro  # Folder to measure (read-only)
       - duc-index:/database            # Persistent index
       - ./duc/scan.sh:/scan.sh:ro      # Crash-safe index swap; see the script
     ports:

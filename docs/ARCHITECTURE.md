@@ -34,6 +34,8 @@ When someone requests a movie or TV show, here's what happens:
 
 **Why not everything through VPN?** Streaming from Jellyfin doesn't need protection (you're watching your own files) and VPN would slow it down.
 
+**What about name lookups (DNS)?** The apps behind the VPN ask Pi-hole, which sits outside it, so their lookups leave from your home address. Once Pi-hole's upstream is set to the stack's dnscrypt-proxy ([Pi-hole setup](APP-CONFIG.md#49-pi-hole-dns)), they are encrypted and your ISP can't read them. Until then Pi-hole uses Google, unencrypted.
+
 ```
                               ┌─────────────────────────────────────────┐
                               │            GLUETUN (VPN)                │
@@ -165,16 +167,16 @@ Two YAML anchors define security profiles (`docker-compose.arr-stack.yml` has bo
 | Anchor | Used by | Capabilities |
 |--------|---------|-------------|
 | `x-security` | All non-LSIO services | None by default (services add back only what they need) |
-| `x-security-lsio` | Sonarr, Radarr, Prowlarr, qBittorrent, SABnzbd, Bazarr | `CHOWN`, `SETUID`, `SETGID`, `DAC_OVERRIDE` (s6-overlay needs these to switch users during init) |
+| `x-security-lsio` | Sonarr, Radarr, Prowlarr, qBittorrent, SABnzbd, Bazarr | `CHOWN`, `SETUID`, `SETGID`, `DAC_OVERRIDE` (s6-overlay needs these to switch users during init), `KILL` (to stop the app cleanly) |
 
 Services that write to Docker volumes as root add back `CHOWN` + `DAC_OVERRIDE` (Jellyfin, Uptime Kuma, DUC, Beszel, Configarr). Services with read-only or no volumes don't need any (FlareSolverr, Cloudflared, Traefik, Deunhealth, Beszel-agent). Nor does Seerr: it runs as a non-root user, which gets no effective capabilities from `cap_add`, and its volume is created with that user's ownership.
 
 Additional requirements:
-- **Gluetun** — adds `NET_ADMIN` (required to create VPN tunnel interfaces), plus `CHOWN`, `DAC_OVERRIDE` and `SETUID`, which Docker's default set would have given it (gluetun chowns the OpenVPN config, and OpenVPN drops to `nonrootuser`; without `DAC_OVERRIDE` gluetun can't write `/tmp/gluetun/ip` on any VPN type)
+- **Gluetun** — adds `NET_ADMIN` (required to create VPN tunnel interfaces), plus `CHOWN`, `DAC_OVERRIDE`, `SETUID` and `KILL`, which Docker's default set would have given it (gluetun chowns the OpenVPN config, and OpenVPN drops to `nonrootuser`, which gluetun must be able to stop; without `DAC_OVERRIDE` gluetun can't write `/tmp/gluetun/ip` on any VPN type)
 - **Tailscale** — adds `NET_ADMIN` (creates the `tailscale0` tun device, routes and ip rules) and `NET_RAW` (the image's `iptables` is the legacy build, which needs a raw socket; without it the subnet-router and exit-node rules silently fail). Its state files are root-owned and created by itself, so it needs no `CHOWN` or `DAC_OVERRIDE`
 - **Uptime Kuma** — adds `FOWNER` (sets ownership on created files)
 - **DUC** — adds `SETUID`, `SETGID` (nginx's workers drop to `www-data`)
-- **Pi-hole** — adds `NET_ADMIN`, `NET_RAW`, `CHOWN`, `SETUID`, `SETGID`, `SETFCAP`, `SYS_NICE`, `DAC_OVERRIDE`, and disables `no-new-privileges` (FTL uses `setcap` at startup)
+- **Pi-hole** — adds `NET_ADMIN`, `NET_RAW`, `CHOWN`, `SETUID`, `SETGID`, `SETFCAP`, `SYS_NICE`, `DAC_OVERRIDE`, `KILL`, and disables `no-new-privileges` (FTL uses `setcap` at startup)
 
 ## Design Decisions
 
