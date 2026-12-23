@@ -246,10 +246,10 @@ Every version-changing release follows this order. Doing it as one unbroken flow
    tests/bats-core/bin/bats tests/
    ```
 
-2. **Verify all image tags are pullable on the NAS** — a full tear-down and pull:
+2. **Check that every image can be pulled on the NAS**, with the stack left running:
    ```bash
    # SSH to the NAS, then for each compose file being released:
-   cd $NAS_STACK_DIR
+   cd /volume1/docker/arr-stack
    docker compose -f docker-compose.arr-stack.yml pull
    docker compose -f docker-compose.traefik.yml pull
    docker compose -f docker-compose.utilities.yml pull

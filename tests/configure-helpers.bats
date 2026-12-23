@@ -1026,7 +1026,7 @@ qbit_client() { run ensure_download_client "http://x/api/v3" "K: k" "Sonarr" qBi
 
 @test "ensure_download_client: a password with quotes and backslashes is sent intact" {
     GET_downloadclient='[]'; stub_app
-    QBIT_USERNAME=admin; QBIT_PASSWORD='EX"AM\PLE'
+    QBIT_USERNAME=admin; QBIT_PASSWORD='your"pass\word'
     qbit_client
     assert_output --partial "✓ Sonarr: added qBittorrent"
     run python3 -c '
@@ -1034,7 +1034,7 @@ import json, sys
 body = open(sys.argv[1]).read().split(" ", 2)[2]
 f = {x["name"]: x["value"] for x in json.loads(body)["fields"]}
 print(f["host"], f["port"], f["username"], f["password"])' "$CALLS"
-    assert_output 'gluetun 8085 admin EX"AM\PLE'
+    assert_output 'gluetun 8085 admin your"pass\word'
 }
 
 @test "ensure_download_client: a temporary password, or none, is never stored" {
