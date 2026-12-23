@@ -32,7 +32,6 @@ ultimate-arr-stack/
 │   ├── HOME-ASSISTANT.md           # Home Assistant integration
 │   └── LEGAL.md                    # Legal notice
 ├── .claude/
-│   ├── instructions.md             # AI assistant instructions
 │   ├── config.local.md.example     # Private config template
 │   └── config.local.md             # Your private config (gitignored)
 ├── scripts/                        # Pre-commit hooks
