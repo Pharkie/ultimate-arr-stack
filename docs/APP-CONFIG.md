@@ -41,7 +41,8 @@ Streams your media library to any device.
    - TV Shows: Content type "Shows", Folder `/data/media/tv`
    - Audiobooks (optional): Content type "Books", Folders `/data/media/audiobooks`, `/data/usenet/complete/other` and `/data/torrents/other` — the last two are where Prowlarr's search-page grabs land (see [4.6 step 8](#46-prowlarr-indexer-manager)), so an audiobook grabbed there appears in Jellyfin with no manual move. A Books library ignores anything that isn't audio or an ebook, so other downloads in that lane don't show up. **The Android TV app cannot play this library** — only the web client implements Books.
    - Audiobooks (TV) (optional): Content type "Music", Folder `/data/media/audiobooks-tv`. That folder holds `.m4a` hardlinks of the same files, made by `scripts/audiobooks-tv-mirror.sh` on a timer ([MAINTENANCE.md](MAINTENANCE.md#audiobooks-on-the-tv)); the TV app plays them as audio tracks with resume, no chapters.
-4. **Put TheTVDB first for TV:** Dashboard → Plugins → Catalog → **TheTVDB** → Install, then restart Jellyfin (check Dashboard → Active Devices first; a restart cuts any playback). In the plugin's settings tick **Import season name** → Save. Then Dashboard → Libraries → TV Shows → Manage Library → under **Series**, **Seasons** and **Episodes**, move **TheTVDB** above TheMovieDb in both *Metadata downloaders* and *Image fetchers* → OK.
+4. **Put TheTVDB first for TV:** Dashboard → Plugins → **Available** → **TheTVDB** → Install, then restart Jellyfin (check Dashboard → Active Devices first; a restart cuts any playback). In the plugin's settings tick **Import season name** → Save. Then Dashboard → Libraries → TV Shows → Manage Library → under **Series**, **Seasons** and **Episodes**, move **TheTVDB** above TheMovieDb in both *Metadata downloaders* and *Image fetchers* → OK.
+5. **Only if you use the Cloudflare tunnel:** Dashboard → Networking → **Known proxies:** `172.20.0.2, 172.20.0.12` → Save, then restart Jellyfin. Without it, Jellyfin treats visitors from the internet as if they were at home. Traefik needs a matching setting: see [Remote Access](REMOTE-ACCESS.md).
 
 > **Why TVDB for TV:** Sonarr files series by TVDB and names each folder with the TVDB id. Jellyfin ships with only TMDB, which cuts some shows up differently — TMDB lists Netflix's *Monster* as a separate show per season, TVDB as one anthology — and a TMDB split entry sometimes carries the anthology's TVDB id, so Jellyfin identifies the folder as the wrong season and puts that season's title and posters over the episodes you actually have (seen 2026-09-15: *Lizzie Borden* artwork on the Ed Gein season). With TheTVDB first, Jellyfin reads the database Sonarr wrote, and anthology seasons get their own names and posters. Shows already in the library keep their metadata and artwork until you refresh them (⋮ → Refresh metadata → Replace all images).
 
@@ -71,7 +72,7 @@ Receives download requests from Sonarr and Radarr and downloads files via torren
    </details>
 
 3. **Login:** Username `admin`, password from step 2
-4. **Change password immediately:** Tools → Options → Web UI → Authentication
+4. **Change password immediately:** Tools → Options → WebUI → Authentication. The temporary one stops working when qBittorrent restarts
 5. **Set Torrent Management Mode:** Tools → Options → Downloads → **Default Torrent Management Mode: Automatic**
    - This tells qBittorrent to use the category save path, enabling hardlinks between download and library directories
 6. **Create categories:** Right-click categories → Add
@@ -81,8 +82,9 @@ Receives download requests from Sonarr and Radarr and downloads files via torren
 
    > **Why categories matter:** Sonarr/Radarr tell qBittorrent which category to use when requesting downloads. qBittorrent puts files in the category's save path. After download completes, Sonarr/Radarr create hardlinks from `/data/torrents/tv` or `/data/torrents/movies` to your library (`/data/media/tv` or `/data/media/movies`). If categories don't match, downloads won't be found.
 
-7. **Set stall timeout:** Tools → Options → BitTorrent → Seeding Limits → **When inactive for:** `30` minutes → **Pause torrent**. This lets Sonarr/Radarr detect stalled downloads and automatically search for alternatives.
-8. **Set concurrent limits:** Tools → Options → Speed → Queue → **Maximum active downloads:** `5`, **Maximum active uploads:** `5`, **Maximum active torrents:** `10`. Prevents overloading the NAS when many torrents are queued.
+7. **Set stall timeout:** Tools → Options → BitTorrent → Seeding Limits → **When inactive seeding time reaches:** `30` minutes → **Stop torrent**. This lets Sonarr/Radarr detect stalled downloads and automatically search for alternatives.
+8. **Set concurrent limits:** Tools → Options → BitTorrent → Torrent Queueing → **Maximum active downloads:** `5`, **Maximum active uploads:** `5`, **Maximum active torrents:** `10`. Prevents overloading the NAS when many torrents are queued.
+9. **Keep torrents on the VPN:** Tools → Options → Advanced → **Network interface:** `tun0` → Save. Without it, torrents stay at 0% ([why](TROUBLESHOOTING.md#torrents-stall-forever-at-0--metadl-qbittorrent-not-bound-to-the-tunnel)).
 
 > **Optional:** [qBittorrent tuning](APP-CONFIG-ADVANCED.md#qbittorrent-tuning-trash-recommended) (TRaSH recommended settings for encryption, UPnP, VueTorrent mobile UI).
 
@@ -120,6 +122,7 @@ SABnzbd provides Usenet downloads as an alternative/complement to qBittorrent.
    > **Important:** Don't use relative paths like `Downloads/complete` - Sonarr/Radarr won't find them.
 
 4. **Get API Key:** Config (⚙️) → General → Copy **API Key**
+5. **If you'll use `sabnzbd.lan`:** run `./scripts/configure-apps.sh --only sabnzbd` on the NAS. SABnzbd has to trust Traefik first, and doesn't let you set that from its web page. Until then, `sabnzbd.lan` answers `403`.
 
 > **Optional:** [SABnzbd hardening](APP-CONFIG-ADVANCED.md#sabnzbd-hardening-trash-recommended) (TRaSH recommended settings for sorting, propagation, hostname whitelist).
 
@@ -308,6 +311,7 @@ Manages torrent/Usenet indexers and syncs them to Sonarr/Radarr.
    - Settings → Indexers → Add FlareSolverr
    - Host: `http://localhost:8191` (FlareSolverr shares Gluetun's network with Prowlarr)
    - Tag: `flaresolverr`
+   - Put the same tag on each indexer behind Cloudflare: Indexers → the indexer → **Tags**. Prowlarr only sends tagged indexers through FlareSolverr.
    - **Note:** FlareSolverr doesn't bypass all Cloudflare protections - some indexers may still fail. If you have issues, [Byparr](https://github.com/ThePhaseless/Byparr) is a drop-in alternative using different browser tech.
 5. **Connect to Sonarr:**
    - Settings → Apps → Add → Sonarr
@@ -319,7 +323,7 @@ Manages torrent/Usenet indexers and syncs them to Sonarr/Radarr.
 8. **Download clients for Prowlarr's own search page** (optional but recommended): Settings → Download Clients → +
    - qBittorrent: Host `localhost`, Port `8085`, your qBittorrent username/password, Category `other`
    - SABnzbd: Host `localhost`, Port `8080`, SABnzbd API key, Category `other`
-   - `localhost` is right *here* — Prowlarr shares Gluetun's network with both clients. Create the `other` category in qBittorrent (4.1) and SABnzbd (Config → Categories, folder left blank) first.
+   - `localhost` is right *here* — Prowlarr shares Gluetun's network with both clients. Create the `other` category in qBittorrent (4.1) and SABnzbd (Config → Categories, **Folder/Path** `other`) first.
    - Sonarr and Radarr never use these; they grab through their own clients into `tv`/`movies`. This pair exists so the search page's download button works for anything that is neither — an ISO, an audiobook, music. Without it that button does nothing at all: no grab, no error, nothing in History.
    - Audiobooks grabbed this way play in Jellyfin if you add its Books library over both `other` folders (see [4.1](#41-jellyfin-media-server)).
 
@@ -337,13 +341,19 @@ Open `http://NAS_IP:5055`. A first-run wizard walks you through four steps:
 3. **Configure Media Server:** click **Sync Libraries**, toggle **Movies** and **TV** on, click **Start Scan** (it carries on in the background), then **Continue**. Continue stays greyed out until a library is on.
 4. **Configure Services:** add both, then **Finish Setup**.
    - **Add Radarr:**
+     - **Default Server:** on. Without it, requests never reach Radarr
      - **Hostname:** `radarr` (Radarr is on the bridge with its own Docker DNS name)
      - **Port:** `7878`
+     - **API Key:** from Radarr → Settings → General
+     - **Root Folder:** `/data/media/movies` (appears after **Test**)
      - **Quality Profile:** the one you want requests to use. If you ran [Configarr](UTILITIES.md#configarr-setup), its `UHD Bluray + WEB` (4K, falling back to 1080p) is one option. Avoid the built-in `Ultra-HD`: it is 4K-only, so a title with no 4K release never downloads
      - **External URL:** `http://radarr.lan` (or `http://NAS_IP:7878`) — makes "Open in Radarr" links work in your browser
    - **Add Sonarr:**
+     - **Default Server:** on, for the same reason
      - **Hostname:** `sonarr`
      - **Port:** `8989`
+     - **API Key:** from Sonarr → Settings → General
+     - **Root Folder:** `/data/media/tv` (appears after **Test**)
      - **Quality Profile:** your choice again (Configarr's is `WEB-2160p`; the built-in `Ultra-HD` is 4K-only here too)
      - **External URL:** `http://sonarr.lan` (or `http://NAS_IP:8989`)
 
@@ -361,18 +371,18 @@ After the wizard:
 Automatically downloads subtitles for your media.
 
 1. **Access:** `http://NAS_IP:6767`
-2. **Enable Authentication:** Settings → General → Security → Forms
+2. **Enable Authentication:** Settings → Application → General → Security → **Authentication:** Forms, with a username and password
 3. **Languages — do this before connecting Sonarr/Radarr:** Settings → Languages:
-   - Under *Languages Filter*, tick **English**
-   - Under *Languages Profiles*, add a profile named **English** containing English
-   - Under *Default Settings*, set that profile as the default for both **Series** and **Movies**, then Save
+   - **Selection:** under *Languages Filter*, tick **English**
+   - **Profiles:** add a profile named **English** containing English
+   - Still under **Profiles**, set it as the default for newly added **Series** and **Movies**, then Save
 
    > **Why first:** Bazarr stamps the default profile onto a series or movie only when it first inserts the row (v1.6.0 `sonarr/sync/parser.py` and `radarr/sync/parser.py`: `if action == 'insert'`; later syncs never touch it), and connecting Sonarr/Radarr starts that first sync immediately. Set the profile afterwards and your existing library has none — only titles added later get it, and you're left fixing the rest with Mass Edit. `configure-apps.sh` runs these in the same order: it manages the profile named **English** (or adopts one whose languages are exactly English, whatever it's called), creates it with the next free id if there isn't one, points both defaults at that id, and leaves any other profiles alone.
-4. **Connect to Sonarr:** Settings → Sonarr → Address `sonarr`, Port `8989` (Sonarr is on the bridge)
-5. **Connect to Radarr:** Settings → Radarr → Address `radarr`, Port `7878` (Radarr is on the bridge)
+4. **Connect to Sonarr:** Settings → Library → Sonarr → Address `sonarr`, Port `8989` (Sonarr is on the bridge)
+5. **Connect to Radarr:** Settings → Library → Radarr → Address `radarr`, Port `7878` (Radarr is on the bridge)
 6. **Add Providers:** Settings → Providers (OpenSubtitles, etc.)
-7. **Enable Subtitle Sync:** Settings → Subtitles → Subtitle Synchronization:
-   - **Subtitle Synchronization:** On — enables `ffsubsync` to re-time subtitles against the audio track
+7. **Enable Subtitle Sync:** Settings → Subtitles → Processing → Audio Synchronization:
+   - **Enable Automatic Subtitles Audio Synchronization:** On — enables `ffsubsync` to re-time subtitles against the audio track
    - **Series Score Threshold:** On (default 90) — auto-syncs series subs scoring below this
    - **Movies Score Threshold:** On (default 70) — auto-syncs movie subs scoring below this
 

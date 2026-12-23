@@ -18,7 +18,7 @@ Get the temporary password:
 ```bash
 docker logs qbittorrent 2>&1 | grep "temporary password"
 ```
-Login as `admin` with the temp password, then change it immediately: Tools → Options → Web UI → Authentication.
+Login as `admin` with the temp password, then set your own straight away: Tools → Options → WebUI → Authentication. The script needs the new one in Step 2, and qBittorrent makes a different temporary password every time it restarts.
 
 **SABnzbd** *(skip if not using Usenet)* — `http://NAS_IP:8082`
 Complete the Quick-Start Wizard with your Usenet provider details (host, username, password, SSL on, port `563`).
@@ -33,21 +33,20 @@ Create admin account when prompted.
 Create admin account when prompted.
 
 **Bazarr** — `http://NAS_IP:6767`
-Create admin account when prompted.
+Bazarr doesn't ask for a login, so anyone on your network can open it until you set one: Settings → Application → General → Security → **Authentication:** Forms, choose a username and password, then Save.
 Nothing else to do here. The script manages a subtitle profile named **English** — adopting an existing one whose languages are exactly English whatever it's called, or creating it — makes it the series/movie default, and leaves any other profiles you have alone.
 
 ## Step 2: Run the script
 
 ```bash
 # SSH to your NAS:
-cd $NAS_STACK_DIR
+cd /volume1/docker/arr-stack  # or your folder
 
-# If you've changed qBittorrent's default password:
+# Use the qBittorrent password you set in Step 1:
 QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh
-
-# If still using the temp password (first run):
-./scripts/configure-apps.sh
 ```
+
+If you change that password later, run the same command with the new one and it updates Sonarr, Radarr and Prowlarr.
 
 Preview what it will do without making changes:
 
@@ -61,16 +60,16 @@ Useful flags and knobs (the full list is in the script's header, `./scripts/conf
 - `SUBTITLE_LANGUAGES="en fr"` — what the managed Bazarr profile contains (default `en`). The script owns that one profile's contents; your other profiles are never touched.
 - `API_TIMEOUT` (default 60 s) bounds every request; `BAZARR_SCAN_TIMEOUT` (default 600 s) bounds the one Bazarr write that rescans the whole library.
 
-> **Safe to re-run:** The script is fully idempotent — it checks each setting before applying it and skips anything already configured. You can run it as many times as needed without side effects (e.g., after a stack update or restore).
+> **Safe to re-run:** The script checks each setting first and skips anything already configured, so you can run it again after an update or a restore. It leaves your own qBittorrent limits, seeding and encryption settings, and any delay profile you changed, as they are. It does put back what the stack needs: the VPN binding, the blocked file types, the subtitle settings, and the scores and conditions of the custom formats it adds.
 
 **What the script configures:**
 
 | Service | Settings |
 |---------|----------|
-| qBittorrent | Categories (`tv`/`movies`/`other`), executable exclusions, auto torrent management, encryption, UPnP off, stall timeout, concurrent limits, binding to the VPN interface |
+| qBittorrent | Categories (`tv`/`movies`/`other`), executable exclusions, binding to the VPN interface. On the first run only: auto torrent management, UPnP off, stall timeout, concurrent limits |
 | Sonarr | Root folder, qBittorrent + SABnzbd download clients, TRaSH naming, NFO metadata, custom formats (Reject ISO, Dolby Vision profile scoring), Usenet delay profile |
 | Radarr | Root folder, qBittorrent + SABnzbd download clients, TRaSH naming, NFO metadata, custom formats (Reject ISO, Dolby Vision profile scoring), Usenet delay profile |
-| Prowlarr | FlareSolverr proxy, Sonarr + Radarr app sync, qBittorrent + SABnzbd as its *own* download clients so the search page can grab (→ category `other`) |
+| Prowlarr | FlareSolverr proxy (tag `flaresolverr`), Sonarr + Radarr app sync, qBittorrent + SABnzbd as its *own* download clients so the search page can grab (→ category `other`) |
 | SABnzbd | `other` category for Prowlarr search-page grabs (`/data/usenet/complete/other`); `gluetun` and `sabnzbd.lan` in its hostname whitelist, so Sonarr, Radarr and Traefik can reach it |
 | Bazarr | English subtitle profile (found, adopted or created) + series/movie defaults pointing at it, Sonarr + Radarr connections (after the profile, so the first library sync gets it), subtitle sync (ffsubsync), Sub-Zero content mods |
 | Seerr | TV and anime metadata from TVDB (only once its setup wizard has run, see Step 3) |
@@ -84,7 +83,7 @@ The script handles qBittorrent, Sonarr, Radarr, Prowlarr, Bazarr and Pi-hole. Co
 
 - Movies → Content type "Movies" → Folder `/data/media/movies`
 - TV Shows → Content type "Shows" → Folder `/data/media/tv`
-- Dashboard → Plugins → Catalog → install **TheTVDB** and restart; tick **Import season name** in its settings; then in the TV library's settings move **TheTVDB** above TheMovieDb for Series, Seasons and Episodes (metadata and images) — Sonarr files shows by TVDB, and TMDB alone mislabels split anthologies ([why](APP-CONFIG.md#41-jellyfin-media-server))
+- Dashboard → Plugins → **Available** → install **TheTVDB** and restart; tick **Import season name** in its settings; then in the TV library's settings move **TheTVDB** above TheMovieDb for Series, Seasons and Episodes (metadata and images) — Sonarr files shows by TVDB, and TMDB alone mislabels split anthologies ([why](APP-CONFIG.md#41-jellyfin-media-server))
 
 > **Optional:** [Enable hardware transcoding](APP-CONFIG-ADVANCED.md#hardware-transcoding-intel-quick-sync) for GPU-accelerated playback (recommended for Ugreen NAS).
 
@@ -99,7 +98,8 @@ Config (⚙️) → Folders → set **absolute paths**:
 ### 3. Prowlarr — Add your indexers
 
 1. Indexers (left sidebar) → + → search by name → add your torrent indexers
-2. If using Usenet: add a Usenet indexer the same way (e.g., NZBGeek, DrunkenSlug)
+2. If a site is behind Cloudflare, put the tag `flaresolverr` in the indexer's **Tags** box. Prowlarr only sends tagged indexers through FlareSolverr
+3. If using Usenet: add a Usenet indexer the same way (e.g., NZBGeek, DrunkenSlug)
 
 ### 4. Seerr — Run its setup wizard
 
@@ -108,9 +108,9 @@ Open `http://NAS_IP:5055`. Seerr walks you through four steps:
 1. **Choose Server Type:** click **Configure Jellyfin**.
 2. **Sign In:** **Jellyfin URL** `jellyfin`, **Port** `8096`, **Use SSL** off, **URL Base** empty, an **Email Address** for your Seerr account, and your Jellyfin admin username and password → **Sign In**. That account becomes Seerr's admin.
 3. **Configure Media Server:** click **Sync Libraries**, toggle **Movies** and **TV** on, then **Start Scan** (it carries on in the background) → **Continue**. Continue stays greyed out until a library is on.
-4. **Configure Services:** add Radarr and Sonarr, then **Finish Setup**:
-   - Radarr: Hostname `radarr`, Port `7878`, Quality Profile your choice ([Configarr](UTILITIES.md#configarr-setup)'s is `UHD Bluray + WEB`; the built-in `Ultra-HD` is 4K-only), External URL `http://radarr.lan` (or `http://NAS_IP:7878`)
-   - Sonarr: Hostname `sonarr`, Port `8989`, Quality Profile your choice (Configarr's is `WEB-2160p`), External URL `http://sonarr.lan` (or `http://NAS_IP:8989`)
+4. **Configure Services:** add Radarr and Sonarr, then **Finish Setup**. For each, turn **Default Server** on (without it, requests never reach Radarr or Sonarr) and paste its **API Key** (in that app: Settings → General):
+   - Radarr: Hostname `radarr`, Port `7878`, Quality Profile your choice ([Configarr](UTILITIES.md#configarr-setup)'s is `UHD Bluray + WEB`; the built-in `Ultra-HD` is 4K-only), Root Folder `/data/media/movies`, External URL `http://radarr.lan` (or `http://NAS_IP:7878`)
+   - Sonarr: Hostname `sonarr`, Port `8989`, Quality Profile your choice (Configarr's is `WEB-2160p`), Root Folder `/data/media/tv`, External URL `http://sonarr.lan` (or `http://NAS_IP:8989`)
 
 Then:
 

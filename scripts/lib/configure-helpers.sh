@@ -44,7 +44,29 @@ ok() {
 skip()  { echo "  - $1 (already configured)"; SKIPPED=$((SKIPPED + 1)); }
 fail()  { echo "  ✗ $1"; FAILED=$((FAILED + 1)); }
 info()  { echo "  $1"; }
-verbose() { [[ "${VERBOSE:-false}" == "true" ]] && echo "  [verbose] $1" >&2; return 0; }
+# People paste --verbose output into issues, so secrets in it are masked: a key
+# in a URL, and the values an app quotes back from what it was sent.
+verbose() { [[ "${VERBOSE:-false}" == "true" ]] && echo "  [verbose] $1" | mask_secrets >&2; return 0; }
+mask_secrets() {
+    sed -E -e 's/(([Aa][Pp][Ii]_?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd])=)[^]&"[:space:]]+/\1***/g' \
+        -e 's/("([Aa][Pp][Ii]_?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|attemptedValue|value)"[[:space:]]*:[[:space:]]*")[^"]*"/\1***"/g'
+}
+
+# A value from the stack's .env (ENV_FILE, set by configure-apps.sh), the way
+# Docker Compose reads it: the last line for the name wins, matching quotes
+# around the value are dropped, and so is a comment after an unquoted one.
+# Prints nothing when the file or the name is missing.
+env_value() {
+    local v
+    [[ -f "${ENV_FILE:-}" ]] || return 0
+    v=$(sed -n "s/^[[:space:]]*$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r')
+    case "$v" in
+        \"*\"*) v=${v#\"}; v=${v%\"*} ;;
+        \'*\'*) v=${v#\'}; v=${v%\'*} ;;
+        *) v=$(printf '%s\n' "$v" | sed 's/[[:space:]]\{1,\}#.*$//; s/[[:space:]]*$//') ;;
+    esac
+    printf '%s\n' "$v"
+}
 
 # ============================================
 # HTTP helpers
@@ -75,7 +97,16 @@ unset _t
 # whole point: curl still emits "000" for its -w write-out when the connection
 # failed, and code that parsed the write-out alone treated "000" as an answer.
 #
-# Usage: _curl_capture "$url" [curl args...]
+# Headers and bodies hold API keys and passwords, and every user on the machine
+# can read a command line with `ps`. So they go in CURL_CONFIG, built with
+# curl_option, which reaches curl on its standard input.
+#
+# Usage: CURL_CONFIG=$(curl_option header "$h") _curl_capture "$url" [curl args...]
+curl_option() {
+    printf '%s = "' "$1"
+    printf '%s\n' "$2" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'
+    printf '"\n'
+}
 _curl_capture() {
     local url="$1"; shift
     local max_time="${API_MAX_TIME:-$API_TIMEOUT}"
@@ -88,7 +119,7 @@ _curl_capture() {
         HTTP_RC=2
         return 1
     fi
-    response=$(curl -s --connect-timeout 5 --max-time "$max_time" -w '\n%{http_code}' -o - "$@" "$url") || HTTP_RC=$?
+    response=$(printf '%s\n' "${CURL_CONFIG:-}" | curl -s --connect-timeout 5 --max-time "$max_time" -w '\n%{http_code}' -o - -K - "$@" "$url") || HTTP_RC=$?
     if [[ $HTTP_RC -ne 0 ]]; then
         if [[ $HTTP_RC -eq 28 ]]; then
             verbose "$url → no response within ${max_time}s (curl exit 28)"
@@ -113,18 +144,15 @@ _curl_capture() {
 # which (28) for anyone who needs to know.
 _api_request() {
     local method="$1" url="$2"; shift 2
-    local args=()
-    if [[ "$method" != "GET" ]]; then
-        local content_type="$1" data="$2"; shift 2
-        args+=(-X "$method" -H "Content-Type: $content_type")
-        if [[ -n "$data" ]]; then args+=(--data "$data"); fi
-    fi
-    local h
-    for h in "$@"; do args+=(-H "$h"); done
+    local config="" content_type="" data="" h
+    if [[ "$method" != "GET" ]]; then content_type="$1"; data="$2"; shift 2; fi
     # Dry run: reads go through so state checks are real; writes are reported
     # as done without being sent.
     if [[ "${DRY_RUN:-false}" == "true" && "$method" != "GET" ]]; then return 0; fi
-    if ! _curl_capture "$url" "${args[@]}"; then return 1; fi
+    for h in "$@"; do config+=$(curl_option header "$h")$'\n'; done
+    if [[ -n "$content_type" ]]; then config+=$(curl_option header "Content-Type: $content_type")$'\n'; fi
+    if [[ -n "$data" ]]; then config+=$(curl_option data-raw "$data")$'\n'; fi
+    if ! CURL_CONFIG="$config" _curl_capture "$url" -X "$method"; then return 1; fi
     if [[ "$HTTP_CODE" =~ ^2 ]]; then
         echo "$HTTP_BODY"
         return 0
@@ -198,19 +226,22 @@ wait_for_service() {
 qbit_auth() {
     local url="$1" username="$2" password="$3" cookie_file="$4"
     local response http_code body
-    response=$(curl -s -m 20 -w '\n%{http_code}' \
+    # The password goes in on standard input, off the command line.
+    response=$(printf '%s' "$password" | curl -s -m 20 -w '\n%{http_code}' \
         -c "$cookie_file" \
         --data-urlencode "username=${username}" \
-        --data-urlencode "password=${password}" \
+        --data-urlencode "password@-" \
         "${url}/api/v2/auth/login")
     http_code=$(echo "$response" | tail -1)
     body=$(echo "$response" | head -1)
 
-    # qBittorrent answers /auth/login three different ways:
-    #   200 "Ok."    credentials accepted, session cookie issued
-    #   200 "Fails." credentials rejected
-    #   204          WebUI\AuthSubnetWhitelist covers the calling IP, so login
-    #                was skipped entirely and no cookie was issued
+    # qBittorrent answers /auth/login in different ways:
+    #   204          5.2 and later: credentials accepted, session cookie issued
+    #   401          5.2 and later: credentials rejected
+    #   200 "Ok."    before 5.2: credentials accepted, session cookie issued
+    #   200 "Fails." before 5.2: credentials rejected
+    #   204          any: WebUI\AuthSubnetWhitelist covers the calling IP, so
+    #                login was skipped entirely
     #
     # The 204 case is why this used to fail on the NAS: the whitelist covers
     # 10.10.0.0/24, so a perfectly good username and password came back 204
@@ -280,14 +311,15 @@ qbit_auth() {
 # container bounce after the Bazarr section.
 bazarr_settings_post() {
     local BASE="$1" AUTH="$2"; shift 2
-    local args=(-X POST -H "$AUTH") kv
-    for kv in "$@"; do args+=(--data-urlencode "$kv"); done
+    local config kv
+    config=$(curl_option header "$AUTH")$'\n'
+    for kv in "$@"; do config+=$(curl_option data-urlencode "$kv")$'\n'; done
 
     # Dry run: never sent. A leaked POST would write config.yaml for real.
     if [[ "${DRY_RUN:-false}" == "true" ]]; then return 0; fi
 
     local max_time="${API_MAX_TIME:-$API_TIMEOUT}"
-    if ! _curl_capture "${BASE}/api/system/settings" "${args[@]}"; then
+    if ! CURL_CONFIG="$config" _curl_capture "${BASE}/api/system/settings" -X POST; then
         if [[ $HTTP_RC -eq 28 ]]; then
             info "  Bazarr gave no answer within ${max_time}s. The write may have landed — re-run to check."
             if [[ "${API_MAX_TIME:-}" == "$BAZARR_SCAN_TIMEOUT" && "$max_time" == "$BAZARR_SCAN_TIMEOUT" ]]; then
@@ -338,8 +370,9 @@ bazarr_ha_notifier_url() {
 # and nothing when the settings don't parse.
 bazarr_notifier_state() {
     local settings="$1" want="$2"
-    json_extract "$settings" "
-want = '''${want}'''
+    WANT="$want" json_extract "$settings" "
+import os
+want = os.environ['WANT']
 rows = [p for p in data['notifications']['providers'] if p.get('name') == 'JSON']
 if not rows:
     print('NO_JSON'); sys.exit()
@@ -386,7 +419,7 @@ ensure_bazarr_ha_notifier() {
     esac
 
     local row
-    row=$(python3 -c 'import json, sys; print(json.dumps({"name": "JSON", "enabled": True, "url": sys.argv[1]}))' "$want")
+    row=$(WANT="$want" python3 -c 'import json, os; print(json.dumps({"name": "JSON", "enabled": True, "url": os.environ["WANT"]}))')
     if ! bazarr_settings_post "$BASE" "$AUTH" "notifications-providers=${row}"; then
         fail "Bazarr: point notifications at Home Assistant"
         return
@@ -467,12 +500,16 @@ ensure_custom_format() {
 
     local formats cf_id
     formats=$(api_get "${BASE}/api/v3/customformat" "$AUTH") || true
+    if ! json_extract "$formats" "sys.exit(0 if isinstance(data, list) else 1)"; then
+        fail "${name}: ${cf_name} custom format (could not read its custom formats)"
+        return
+    fi
     cf_id=$(json_extract "$formats" "
 ids = [c['id'] for c in data if c.get('name') == '''${cf_name}''']
 print(ids[0] if ids else '')")
 
     if [[ -n "$cf_id" ]]; then
-        local updated_cf
+        local updated_cf cf_resp
         updated_cf=$(CF_SPECS="$cf_specs" json_extract "$formats" "
 import os
 want = json.loads(os.environ['CF_SPECS'])
@@ -490,10 +527,10 @@ if norm(cf.get('specifications') or []) != norm(want):
     print(json.dumps(cf))")
         if [[ -z "$updated_cf" ]]; then
             skip "${name}: ${cf_name} custom format"
-        elif api_put "${BASE}/api/v3/customformat/${cf_id}" "application/json" "$updated_cf" "$AUTH" >/dev/null; then
+        elif cf_resp=$(api_put "${BASE}/api/v3/customformat/${cf_id}" "application/json" "$updated_cf" "$AUTH"); then
             ok "${name}: updated ${cf_name} custom format's conditions"
         else
-            fail "${name}: update ${cf_name} custom format's conditions"
+            fail "${name}: update ${cf_name} custom format's conditions$(api_reason "$cf_resp")"
         fi
     else
         local cf_payload cf_result
@@ -510,7 +547,7 @@ if norm(cf.get('specifications') or []) != norm(want):
         if [[ -n "$cf_id" ]]; then
             ok "${name}: added ${cf_name} custom format"
         else
-            fail "${name}: add ${cf_name} custom format"
+            fail "${name}: add ${cf_name} custom format$(api_reason "$cf_result")"
             return
         fi
     fi
@@ -520,10 +557,17 @@ if norm(cf.get('specifications') or []) != norm(want):
     profile_ids=$(json_extract "$profiles" "
 for p in data:
     print(p['id'])")
+    if [[ -z "$profile_ids" ]]; then
+        fail "${name}: score ${cf_name} (could not read its quality profiles)"
+        return
+    fi
 
-    local pid profile updated_profile
+    local pid profile updated_profile resp
     for pid in $profile_ids; do
-        profile=$(api_get "${BASE}/api/v3/qualityprofile/${pid}" "$AUTH") || continue
+        if ! profile=$(api_get "${BASE}/api/v3/qualityprofile/${pid}" "$AUTH"); then
+            fail "${name}: score ${cf_name} in profile ${pid} (could not read the profile)"
+            continue
+        fi
         # Skip if already scored correctly
         if json_extract "$profile" "
 items = data.get('formatItems', [])
@@ -536,10 +580,10 @@ items = [i for i in data.get('formatItems', []) if i.get('format') != ${cf_id}]
 items.insert(0, {'format': ${cf_id}, 'name': '''${cf_name}''', 'score': ${cf_score}})
 data['formatItems'] = items
 print(json.dumps(data))")
-        if api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH" >/dev/null; then
+        if resp=$(api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH"); then
             ok "${name}: scored ${cf_name} at ${cf_score} in profile ${pid}"
         else
-            fail "${name}: score ${cf_name} in profile ${pid}"
+            fail "${name}: score ${cf_name} in profile ${pid}$(api_reason "$resp")"
         fi
     done
 }
@@ -560,10 +604,18 @@ ensure_cutoff_format_score() {
     profile_ids=$(json_extract "$profiles" "
 for p in data:
     print(p['id'])")
+    if [[ -z "$profile_ids" ]]; then
+        fail "${name}: upgrade until custom format score ${cutoff} (could not read its quality profiles)"
+        return
+    fi
 
-    local pid profile updated_profile raised=0
+    local pid profile updated_profile resp raised=0
     for pid in $profile_ids; do
-        profile=$(api_get "${BASE}/api/v3/qualityprofile/${pid}" "$AUTH") || continue
+        if ! profile=$(api_get "${BASE}/api/v3/qualityprofile/${pid}" "$AUTH"); then
+            fail "${name}: profile ${pid}'s upgrade-until custom format score (could not read the profile)"
+            raised=1
+            continue
+        fi
         if json_extract "$profile" "sys.exit(0 if data.get('cutoffFormatScore', 0) >= ${cutoff} else 1)"; then
             continue
         fi
@@ -571,10 +623,10 @@ for p in data:
         updated_profile=$(json_extract "$profile" "
 data['cutoffFormatScore'] = ${cutoff}
 print(json.dumps(data))")
-        if api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH" >/dev/null; then
+        if resp=$(api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH"); then
             ok "${name}: profile ${pid} upgrades until custom format score ${cutoff}"
         else
-            fail "${name}: raise profile ${pid}'s upgrade-until custom format score to ${cutoff}"
+            fail "${name}: raise profile ${pid}'s upgrade-until custom format score to ${cutoff}$(api_reason "$resp")"
         fi
     done
     if [[ $raised -eq 0 ]]; then
@@ -594,7 +646,7 @@ print(json.dumps(data))")
 ensure_propers_not_preferred() {
     local BASE="$1" AUTH="$2" name="$3"
 
-    local mm updated
+    local mm updated resp
     mm=$(api_get "${BASE}/api/v3/config/mediamanagement" "$AUTH") || true
     if ! json_extract "$mm" "sys.exit(0 if 'downloadPropersAndRepacks' in data else 1)"; then
         fail "${name}: read media management settings"
@@ -607,10 +659,260 @@ ensure_propers_not_preferred() {
     updated=$(json_extract "$mm" "
 data['downloadPropersAndRepacks'] = 'doNotPrefer'
 print(json.dumps(data))")
-    if api_put "${BASE}/api/v3/config/mediamanagement" "application/json" "$updated" "$AUTH" >/dev/null; then
+    if resp=$(api_put "${BASE}/api/v3/config/mediamanagement" "application/json" "$updated" "$AUTH"); then
         ok "${name}: propers and repacks ranked by score (Do not Prefer)"
     else
-        fail "${name}: set propers and repacks to Do not Prefer"
+        fail "${name}: set propers and repacks to Do not Prefer$(api_reason "$resp")"
+    fi
+}
+
+# ============================================
+# Delay profile
+# ============================================
+
+# Give Usenet a 30-minute head start over torrents.
+#
+# Usage:
+#   ensure_delay_profile "$BASE" "$AUTH" "Sonarr"
+#
+# Sonarr and Radarr come with one delay profile, id 1: both protocols on,
+# Usenet preferred, no delays, no tags. It is changed only while it still
+# looks like that; any other delays or preference are the user's choice. A new
+# profile is no use here: both apps refuse one without tags.
+ensure_delay_profile() {
+    local BASE="$1" AUTH="$2" name="$3"
+
+    local delays state updated resp
+    delays=$(api_get "${BASE}/api/v3/delayprofile" "$AUTH") || true
+    state=$(json_extract "$delays" "
+p = [d for d in data if d.get('id') == 1][0]
+delay = (p['usenetDelay'], p['torrentDelay'])
+usenet_first = (p['preferredProtocol'] == 'usenet' and p['enableUsenet'] and p['enableTorrent'] and not p.get('tags'))
+if usenet_first and delay == (0, 0): print('DEFAULT')
+elif usenet_first and delay == (0, 30): print('MATCH')
+else: print('Usenet %d min, torrents %d min' % delay)")
+    case "$state" in
+        "")    fail "${name}: could not read its delay profile" ;;
+        MATCH) skip "${name}: delay profile (Usenet 0, torrents 30 min)" ;;
+        DEFAULT)
+            updated=$(json_extract "$delays" "
+p = [d for d in data if d.get('id') == 1][0]
+p['torrentDelay'] = 30
+print(json.dumps(p))")
+            if resp=$(api_put "${BASE}/api/v3/delayprofile/1" "application/json" "$updated" "$AUTH"); then
+                ok "${name}: set delay profile (Usenet 0, torrents 30 min)"
+            else
+                fail "${name}: set delay profile$(api_reason "$resp")"
+            fi ;;
+        *) info "- ${name}: delay profile left as you set it (${state})" ;;
+    esac
+}
+
+# ============================================
+# Download clients
+# ============================================
+
+# True when a refused connection test found warnings and nothing worse.
+only_warnings() {
+    json_extract "$1" "sys.exit(0 if isinstance(data, list) and data and all(f.get('isWarning') for f in data) else 1)"
+}
+
+# Add qBittorrent or SABnzbd to an app, or test the one that is there.
+#
+# Usage:
+#   ensure_download_client "$BASE/api/v3" "$AUTH" "Sonarr" qBittorrent \
+#       '{"host":"gluetun","port":8085,...}'
+#
+# The fields are everything but the login, which comes from QBIT_USERNAME and
+# QBIT_PASSWORD, or SABNZBD_API_KEY.
+#
+# An existing client is tested through the app, because one that is there but
+# can't log in is not "already configured". Its password is replaced only when
+# the test fails and QBIT_PASSWORD was given for this run
+# (QBIT_PASSWORD_GIVEN), and only if the new one passes the same test.
+#
+# A password qBittorrent made up for one session (QBIT_PASSWORD_TEMPORARY) is
+# never stored: it stops working when qBittorrent restarts.
+ensure_download_client() {
+    local API="$1" AUTH="$2" name="$3" client="$4" fields="$5"
+
+    local clients existing
+    clients=$(api_get "${API}/downloadclient" "$AUTH") || true
+    existing=$(DC_CLIENT="$client" json_extract "$clients" "
+import os
+print(json.dumps(next((c for c in data if (c.get('name') or '').lower() == os.environ['DC_CLIENT'].lower()), None)))")
+    if [[ -z "$existing" ]]; then
+        fail "${name}: ${client} download client (could not read its download clients)"
+        return
+    fi
+
+    local payload resp
+    if [[ "$existing" == "null" ]]; then
+        if [[ "$client" == "qBittorrent" ]] && { [[ -z "${QBIT_PASSWORD:-}" ]] || ${QBIT_PASSWORD_TEMPORARY:-false}; }; then
+            fail "${name}: qBittorrent not added. Set your own password in qBittorrent, then run: QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh"
+            return
+        fi
+        payload=$(DC_CLIENT="$client" DC_FIELDS="$fields" DC_USER="${QBIT_USERNAME:-}" DC_PASS="${QBIT_PASSWORD:-}" DC_KEY="${SABNZBD_API_KEY:-}" python3 -c '
+import json, os
+e = os.environ
+torrent = e["DC_CLIENT"] == "qBittorrent"
+fields = json.loads(e["DC_FIELDS"])
+fields.update({"username": e["DC_USER"], "password": e["DC_PASS"]} if torrent else {"apiKey": e["DC_KEY"]})
+implementation = "QBittorrent" if torrent else "Sabnzbd"
+print(json.dumps({
+    "enable": True, "protocol": "torrent" if torrent else "usenet", "priority": 1,
+    "name": e["DC_CLIENT"], "implementation": implementation, "configContract": implementation + "Settings",
+    "categories": [], "tags": [],
+    "fields": [{"name": k, "value": v} for k, v in fields.items()]}))')
+        if resp=$(api_post "${API}/downloadclient" "application/json" "$payload" "$AUTH"); then
+            ok "${name}: added ${client} download client"
+        else
+            fail "${name}: add ${client} download client$(api_reason "$resp")"
+        fi
+        return
+    fi
+
+    if json_extract "$existing" "sys.exit(0 if data.get('enable') is False else 1)"; then
+        info "- ${name}: ${client} download client is switched off, left alone"
+        return
+    fi
+    # The test can add a missing category to qBittorrent, so not in a dry run.
+    if [[ "${DRY_RUN:-false}" == "true" ]]; then
+        skip "${name}: ${client} download client, connection not tested in a dry run"
+        return
+    fi
+    if resp=$(api_post "${API}/downloadclient/test" "application/json" "$existing" "$AUTH") || only_warnings "$resp"; then
+        skip "${name}: ${client} download client"
+        return
+    fi
+
+    local why
+    why=$(api_reason "$resp")
+    if [[ "$client" != "qBittorrent" ]]; then
+        fail "${name}: ${client} download client is there but its connection test failed${why}"
+        return
+    fi
+    if ! ${QBIT_PASSWORD_GIVEN:-false}; then
+        fail "${name}: qBittorrent download client is there but its connection test failed${why}. If you changed qBittorrent's password, run: QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh"
+        return
+    fi
+    # A client that logs in with an API key has no password to repair.
+    payload=$(DC_USER="${QBIT_USERNAME:-}" DC_USER_GIVEN="${QBIT_USERNAME_GIVEN:-false}" DC_PASS="$QBIT_PASSWORD" json_extract "$existing" "
+import os
+fields = {f['name']: f for f in data['fields']}
+if fields.get('apiKey', {}).get('value'): sys.exit(1)
+fields['password']['value'] = os.environ['DC_PASS']
+if os.environ['DC_USER_GIVEN'] == 'true' or not fields['username'].get('value'):
+    fields['username']['value'] = os.environ['DC_USER']
+print(json.dumps(data))")
+    if [[ -z "$payload" ]]; then
+        fail "${name}: qBittorrent download client is there but its connection test failed${why}"
+    elif ! resp=$(api_post "${API}/downloadclient/test" "application/json" "$payload" "$AUTH") && ! only_warnings "$resp"; then
+        fail "${name}: qBittorrent download client fails its connection test with this QBIT_PASSWORD too$(api_reason "$resp")"
+    # forceSave: it has just been tested, and a warning would refuse the save.
+    elif resp=$(api_put "${API}/downloadclient/$(json_extract "$existing" "print(data['id'])")?forceSave=true" "application/json" "$payload" "$AUTH"); then
+        ok "${name}: gave its qBittorrent download client the new password"
+    else
+        fail "${name}: give its qBittorrent download client the new password$(api_reason "$resp")"
+    fi
+}
+
+# ============================================
+# qBittorrent preferences
+# ============================================
+
+# Never let through in a torrent; see configure_qbittorrent.
+QBIT_EXCLUDED_NAMES='*.exe *.scr *.bat *.cmd *.com *.msi *.lnk *.vbs *.ps1 *.jar'
+
+# What to change in qBittorrent's preferences, as the JSON its API takes, or
+# MATCH. Prints nothing when they can't be read.
+#
+# Two things are always enforced: the VPN interface, and the blocked file
+# names, with any of the user's own kept. The rest are set once, on the first
+# run, and only where qBittorrent's own default is still there. None of the
+# blocked names being there is what marks a first run: after it, a setting
+# back at its default is someone's choice.
+qbit_preference_changes() {
+    QBIT_EXCLUDED_NAMES="$QBIT_EXCLUDED_NAMES" json_extract "$1" "
+import os
+if 'current_network_interface' not in data: sys.exit(1)
+change = {}
+if data['current_network_interface'] != 'tun0':
+    change.update(current_network_interface='tun0', current_interface_address='')
+want = os.environ['QBIT_EXCLUDED_NAMES'].split()
+have = [n for n in (data.get('excluded_file_names') or '').splitlines() if n.strip()]
+lower = [n.strip().lower() for n in have]
+missing = [n for n in want if n not in lower]
+if missing or not data.get('excluded_file_names_enabled'):
+    change.update(excluded_file_names_enabled=True, excluded_file_names='\n'.join(have + missing))
+if len(missing) == len(want):
+    for key, default, value in (
+            ('auto_tmm_enabled', False, True), ('upnp', True, False),
+            ('max_active_downloads', 3, 5), ('max_active_torrents', 5, 10), ('max_active_uploads', 3, 5)):
+        if data.get(key) == default: change[key] = value
+    if data.get('max_inactive_seeding_time_enabled') is False:
+        change.update(max_inactive_seeding_time_enabled=True, max_inactive_seeding_time=30)
+print(json.dumps(change) if change else 'MATCH')"
+}
+
+# ============================================
+# Prowlarr's FlareSolverr proxy
+# ============================================
+
+# Prowlarr sends an indexer through FlareSolverr only when the two share a
+# tag, and an untagged proxy is switched off. So the proxy gets one, called
+# flaresolverr; the user puts it on each indexer that needs it.
+#
+# Usage: ensure_flaresolverr_proxy "$BASE" "$AUTH"
+ensure_flaresolverr_proxy() {
+    local BASE="$1" AUTH="$2"
+
+    local proxies proxy
+    proxies=$(api_get "${BASE}/api/v1/indexerProxy" "$AUTH") || true
+    proxy=$(json_extract "$proxies" "
+print(json.dumps(next((p for p in data if p.get('implementation') == 'FlareSolverr' or (p.get('name') or '').lower() == 'flaresolverr'), None)))")
+    if [[ -z "$proxy" ]]; then
+        fail "Prowlarr: FlareSolverr proxy (could not read its indexer proxies)"
+        return
+    fi
+    if json_extract "$proxy" "sys.exit(0 if data and data.get('tags') else 1)"; then
+        skip "Prowlarr: FlareSolverr proxy"
+        return
+    fi
+
+    local tags tag_id resp payload
+    tags=$(api_get "${BASE}/api/v1/tag" "$AUTH") || true
+    if ! tag_id=$(json_extract "$tags" "print(next((t['id'] for t in data if t.get('label') == 'flaresolverr'), ''))"); then
+        fail "Prowlarr: FlareSolverr proxy (could not read its tags)"
+        return
+    fi
+    if [[ -z "$tag_id" ]]; then
+        if [[ "${DRY_RUN:-false}" == "true" ]]; then
+            tag_id=0
+        else
+            resp=$(api_post "${BASE}/api/v1/tag" "application/json" '{"label":"flaresolverr"}' "$AUTH") || true
+            tag_id=$(json_extract "$resp" "print(data['id'])")
+            if [[ -z "$tag_id" ]]; then
+                fail "Prowlarr: add the flaresolverr tag$(api_reason "$resp")"
+                return
+            fi
+        fi
+    fi
+
+    if [[ "$proxy" == "null" ]]; then
+        payload='{"name":"FlareSolverr","implementation":"FlareSolverr","configContract":"FlareSolverrSettings","fields":[{"name":"host","value":"http://localhost:8191"},{"name":"requestTimeout","value":60}],"tags":['"$tag_id"']}'
+        if resp=$(api_post "${BASE}/api/v1/indexerProxy" "application/json" "$payload" "$AUTH"); then
+            ok "Prowlarr: added FlareSolverr proxy, with the tag flaresolverr"
+        else
+            fail "Prowlarr: add FlareSolverr proxy$(api_reason "$resp")"
+        fi
+        return
+    fi
+    payload=$(json_extract "$proxy" "data['tags'] = [${tag_id}]; print(json.dumps(data))")
+    if resp=$(api_put "${BASE}/api/v1/indexerProxy/$(json_extract "$proxy" "print(data['id'])")" "application/json" "$payload" "$AUTH"); then
+        ok "Prowlarr: gave its FlareSolverr proxy the tag flaresolverr"
+    else
+        fail "Prowlarr: give its FlareSolverr proxy a tag$(api_reason "$resp")"
     fi
 }
 
@@ -630,8 +932,8 @@ print(json.dumps(data))")
 #   $7 = metadata_fields   — JSON array of metadata field objects
 #   $8 = naming_payload    — full JSON payload for naming config
 #
-# Requires globals: NAS_IP, DRY_RUN, QBIT_USERNAME, QBIT_PASSWORD,
-#                   SABNZBD_RUNNING, SABNZBD_API_KEY
+# Requires globals: NAS_IP, DRY_RUN, SABNZBD_RUNNING, SABNZBD_API_KEY, and the
+#                   QBIT_* ones ensure_download_client reads
 configure_arr_service() {
     local name="$1"
     local port="$2"
@@ -672,86 +974,26 @@ configure_arr_service() {
     if json_extract "$roots" "sys.exit(0 if any(r.get('path') == '${root_path}' for r in data) else 1)"; then
         skip "${name}: root folder ${root_path}"
     else
-        if api_post "${BASE}/api/v3/rootfolder" "application/json" "{\"path\":\"${root_path}\"}" "$AUTH" >/dev/null; then
+        local root_resp
+        if root_resp=$(api_post "${BASE}/api/v3/rootfolder" "application/json" "{\"path\":\"${root_path}\"}" "$AUTH"); then
             ok "${name}: added root folder ${root_path}"
         else
-            fail "${name}: add root folder ${root_path}"
+            fail "${name}: add root folder ${root_path}$(api_reason "$root_resp")"
         fi
     fi
 
     # --- Download client: qBittorrent ---
     # Sonarr/Radarr sit on the bridge; the clients listen inside gluetun's
     # namespace, so they are reached by gluetun's name, never `localhost`
-    # (docs/MIGRATION-arr-off-vpn.md). Prowlarr, which shares that namespace,
+    # (docs/UPGRADING.md, v1.7.22 → v1.7.23). Prowlarr, which shares that namespace,
     # is the one that uses localhost — see configure_prowlarr.
-    local clients
-    clients=$(api_get "${BASE}/api/v3/downloadclient" "$AUTH") || true
-    if json_extract "$clients" "sys.exit(0 if any(c.get('name','').lower() == 'qbittorrent' for c in data) else 1)"; then
-        skip "${name}: qBittorrent download client"
-    else
-        local qbit_payload
-        qbit_payload=$(cat <<QBIT_JSON
-{
-    "enable": true,
-    "protocol": "torrent",
-    "priority": 1,
-    "name": "qBittorrent",
-    "implementation": "QBittorrent",
-    "configContract": "QBittorrentSettings",
-    "fields": [
-        {"name": "host", "value": "gluetun"},
-        {"name": "port", "value": 8085},
-        {"name": "username", "value": "${QBIT_USERNAME}"},
-        {"name": "password", "value": "${QBIT_PASSWORD}"},
-        {"name": "${cat_field}", "value": "${category}"},
-        {"name": "${priority_recent}", "value": 0},
-        {"name": "${priority_older}", "value": 0},
-        {"name": "initialState", "value": 0},
-        {"name": "sequentialOrder", "value": false},
-        {"name": "firstAndLast", "value": false}
-    ]
-}
-QBIT_JSON
-)
-        if api_post "${BASE}/api/v3/downloadclient" "application/json" "$qbit_payload" "$AUTH" >/dev/null; then
-            ok "${name}: added qBittorrent download client"
-        else
-            fail "${name}: add qBittorrent download client"
-        fi
-    fi
+    ensure_download_client "${BASE}/api/v3" "$AUTH" "$name" qBittorrent \
+        "{\"host\":\"gluetun\",\"port\":8085,\"${cat_field}\":\"${category}\",\"${priority_recent}\":0,\"${priority_older}\":0,\"initialState\":0,\"sequentialOrder\":false,\"firstAndLast\":false}"
 
     # --- Download client: SABnzbd (if running) ---
     if $SABNZBD_RUNNING && [[ -n "$SABNZBD_API_KEY" ]]; then
-        if json_extract "$clients" "sys.exit(0 if any(c.get('name','').lower() == 'sabnzbd' for c in data) else 1)"; then
-            skip "${name}: SABnzbd download client"
-        else
-            local sab_payload
-            sab_payload=$(cat <<SAB_JSON
-{
-    "enable": true,
-    "protocol": "usenet",
-    "priority": 1,
-    "name": "SABnzbd",
-    "implementation": "Sabnzbd",
-    "configContract": "SabnzbdSettings",
-    "fields": [
-        {"name": "host", "value": "gluetun"},
-        {"name": "port", "value": 8080},
-        {"name": "apiKey", "value": "${SABNZBD_API_KEY}"},
-        {"name": "${cat_field}", "value": "${category}"},
-        {"name": "${priority_recent}", "value": -100},
-        {"name": "${priority_older}", "value": -100}
-    ]
-}
-SAB_JSON
-)
-            local sab_resp
-            if sab_resp=$(api_post "${BASE}/api/v3/downloadclient" "application/json" "$sab_payload" "$AUTH"); then
-                ok "${name}: added SABnzbd download client"
-            else
-                fail "${name}: add SABnzbd download client$(api_reason "$sab_resp")"
-            fi
-        fi
+        ensure_download_client "${BASE}/api/v3" "$AUTH" "$name" SABnzbd \
+            "{\"host\":\"gluetun\",\"port\":8080,\"${cat_field}\":\"${category}\",\"${priority_recent}\":-100,\"${priority_older}\":-100}"
     fi
 
     # --- NFO Metadata ---
@@ -770,10 +1012,11 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
             skip "${name}: NFO metadata"
         else
             local meta_payload="{\"enable\":true,\"name\":\"Kodi (XBMC) / Emby\",\"id\":${meta_id},\"fields\":${metadata_fields},\"implementation\":\"XbmcMetadata\",\"configContract\":\"XbmcMetadataSettings\"}"
-            if api_put "${BASE}/api/v3/metadata/${meta_id}" "application/json" "$meta_payload" "$AUTH" >/dev/null; then
+            local meta_resp
+            if meta_resp=$(api_put "${BASE}/api/v3/metadata/${meta_id}" "application/json" "$meta_payload" "$AUTH"); then
                 ok "${name}: enabled NFO metadata"
             else
-                fail "${name}: enable NFO metadata"
+                fail "${name}: enable NFO metadata$(api_reason "$meta_resp")"
             fi
         fi
     fi
@@ -986,18 +1229,5 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     ensure_propers_not_preferred "$BASE" "$AUTH" "$name"
 
     # --- Delay profile (if SABnzbd running — prefer Usenet) ---
-    if $SABNZBD_RUNNING; then
-        local delays
-        delays=$(api_get "${BASE}/api/v3/delayprofile" "$AUTH") || true
-        if json_extract "$delays" "sys.exit(0 if any(d.get('preferredProtocol') == 'usenet' for d in data) else 1)"; then
-            skip "${name}: delay profile"
-        else
-            local delay_payload='{"enableUsenet":true,"enableTorrent":true,"preferredProtocol":"usenet","usenetDelay":0,"torrentDelay":30,"bypassIfHighestQuality":true,"order":2147483647,"tags":[]}'
-            if api_post "${BASE}/api/v3/delayprofile" "application/json" "$delay_payload" "$AUTH" >/dev/null; then
-                ok "${name}: added delay profile (Usenet 0, Torrent 30 min)"
-            else
-                fail "${name}: add delay profile"
-            fi
-        fi
-    fi
+    if $SABNZBD_RUNNING; then ensure_delay_profile "$BASE" "$AUTH" "$name"; fi
 }
