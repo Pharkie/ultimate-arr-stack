@@ -23,6 +23,10 @@
 #                      configured too.
 #   SEERR_CONTAINER    Seerr container to configure (default: seerr), the same
 #                      way; SEERR_PORT forces its port. Pair with `--only seerr`.
+#   SABNZBD_CONTAINER  SABnzbd container to configure (default: sabnzbd), with
+#                      SABNZBD_PORT its host port (default 8082, which gluetun
+#                      publishes, so it can't be read from the container). Pair
+#                      with `--only sabnzbd`.
 #   HA_WEBHOOK_URL     The Home Assistant webhook Bazarr's notifications are
 #                      pointed at (docs/HOME-ASSISTANT.md). Read from .env
 #                      when unset; with neither, they are left alone.
@@ -89,6 +93,8 @@ ONLY=""
 SUBTITLE_LANGUAGES="${SUBTITLE_LANGUAGES:-en}"
 SUBTITLE_PROFILE_NAME="${SUBTITLE_PROFILE_NAME:-English}"
 SABNZBD_API_KEY=""
+SABNZBD_CONTAINER="${SABNZBD_CONTAINER:-sabnzbd}"
+SABNZBD_PORT="${SABNZBD_PORT:-8082}"
 SEERR_API_KEY=""
 SEERR_CONTAINER="${SEERR_CONTAINER:-seerr}"
 SEERR_PORT="${SEERR_PORT:-}"   # read from the container in configure_seerr unless set
@@ -167,6 +173,7 @@ case "$ONLY" in
     bazarr)        REQUIRED_CONTAINERS="${BAZARR_CONTAINER} sonarr radarr" ;;   # it wires Bazarr to both, and needs their keys
     pihole)        REQUIRED_CONTAINERS="pihole" ;;
     seerr)         REQUIRED_CONTAINERS="${SEERR_CONTAINER}" ;;    # on the bridge; nothing behind gluetun is touched
+    sabnzbd)       REQUIRED_CONTAINERS="gluetun ${SABNZBD_CONTAINER}" ;;
     *)             REQUIRED_CONTAINERS="gluetun $ONLY" ;;
 esac
 RUNNING_CONTAINERS=$(docker ps --format '{{.Names}}')
@@ -199,7 +206,7 @@ fi
 
 # Check if SABnzbd is running (optional)
 SABNZBD_RUNNING=false
-if grep -qx sabnzbd <<< "$RUNNING_CONTAINERS"; then
+if grep -qx "$SABNZBD_CONTAINER" <<< "$RUNNING_CONTAINERS"; then
     SABNZBD_RUNNING=true
 fi
 
@@ -273,7 +280,7 @@ fi
 
 # SABnzbd (optional)
 if $SABNZBD_RUNNING; then
-    SABNZBD_API_KEY=$(docker exec sabnzbd grep '^api_key' /config/sabnzbd.ini 2>/dev/null | head -1 | sed 's/^api_key = //' | tr -d ' ' || true)
+    SABNZBD_API_KEY=$(docker exec "$SABNZBD_CONTAINER" grep '^api_key' /config/sabnzbd.ini 2>/dev/null | head -1 | sed 's/^api_key = //' | tr -d ' ' || true)
     if [[ -n "$SABNZBD_API_KEY" ]]; then
         info "SABnzbd API key: ${SABNZBD_API_KEY:0:8}..."
     fi
@@ -435,7 +442,7 @@ configure_sabnzbd() {
         return
     fi
 
-    local SAB_URL="http://${NAS_IP}:8082"
+    local SAB_URL="http://${NAS_IP}:${SABNZBD_PORT}"
 
     # The `other` category is where anything grabbed from Prowlarr's own search
     # page lands — audiobooks, ISOs, music, whatever is neither TV nor a movie
@@ -468,6 +475,39 @@ configure_sabnzbd() {
         fi
     fi
 
+    # Host names SABnzbd answers to. With no login set, it refuses any request
+    # whose Host header is not an IP address, localhost or in host_whitelist
+    # (its DNS-rebinding guard, https://sabnzbd.org/hostname-check). A fresh
+    # install lists only its container ID, so Sonarr and Radarr, which reach it
+    # as gluetun:8080, got "403 Access denied" and could not add it (issue
+    # #99), and sabnzbd.lan through Traefik was refused the same way. Unlike
+    # the proxy settings below, set_config changes this one at once.
+    local wl wl_missing wl_value
+    sab_whitelist() { curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=misc&keyword=host_whitelist&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null || true; }
+    local wl_have="m = data['config']['misc']; h = m['host_whitelist']; h = h.split(',') if isinstance(h, str) else h; have = [x.strip() for x in h if x and x.strip()]"
+    wl=$(sab_whitelist)
+    wl_missing=$(json_extract "$wl" "${wl_have}; need = [n for n in ('gluetun', 'sabnzbd.lan') if n not in [x.lower() for x in have]]; print(' '.join(need) if need else 'MATCH')")
+    if [[ -z "$wl_missing" ]]; then
+        fail "SABnzbd: could not read its host_whitelist"
+    elif [[ "$wl_missing" == "MATCH" ]]; then
+        skip "SABnzbd: host_whitelist has gluetun and sabnzbd.lan"
+    elif $DRY_RUN; then
+        ok "SABnzbd: add ${wl_missing} to host_whitelist"
+    else
+        wl_value=$(json_extract "$wl" "${wl_have}; print(','.join(have + '${wl_missing}'.split()))")
+        curl -s --connect-timeout 5 -m 15 -o /dev/null -G "${SAB_URL}/api" \
+            --data-urlencode "mode=set_config" --data-urlencode "section=misc" \
+            --data-urlencode "keyword=host_whitelist" --data-urlencode "value=${wl_value}" \
+            --data-urlencode "output=json" --data-urlencode "apikey=${SABNZBD_API_KEY}" || true
+        # Read back, as for the category: set_config answers 200 either way.
+        wl=$(sab_whitelist)
+        if [[ "$(json_extract "$wl" "${wl_have}; need = [n for n in ('gluetun', 'sabnzbd.lan') if n not in [x.lower() for x in have]]; print(' '.join(need) if need else 'MATCH')")" == "MATCH" ]]; then
+            ok "SABnzbd: add ${wl_missing} to host_whitelist"
+        else
+            fail "SABnzbd: add ${wl_missing} to host_whitelist (not there after the write)"
+        fi
+    fi
+
     # Trust Traefik's X-Forwarded-For. From 5.2.0 SABnzbd refuses any request
     # carrying that header unless verify_xff_header is on and the proxy is in
     # xff_trusted_hosts, so sabnzbd.lan answered 403 ("Refused connection from:
@@ -494,12 +534,12 @@ configure_sabnzbd() {
     elif $DRY_RUN; then
         ok "SABnzbd: trust Traefik's X-Forwarded-For (${traefik_ip}; restarts SABnzbd once)"
     else
-        cfg_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/config"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' sabnzbd)
+        cfg_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/config"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$SABNZBD_CONTAINER")
         if [[ -z "$cfg_mount" ]]; then
             fail "SABnzbd: trust Traefik's X-Forwarded-For (no /config mount on the sabnzbd container)"
             return
         fi
-        docker stop sabnzbd >/dev/null
+        docker stop "$SABNZBD_CONTAINER" >/dev/null
         # A copy first, then `cat >` rather than sed -i or mv: a new file would
         # be root's, and SABnzbd (uid PUID) could no longer save its settings.
         # The file holds server passwords, so it never leaves the volume.
@@ -511,7 +551,7 @@ configure_sabnzbd() {
                 sh "$traefik_ip" "$(cat "${SCRIPT_DIR}/lib/sabnzbd-xff.awk")"; then
             edited=false
         fi
-        if ! docker start sabnzbd >/dev/null; then
+        if ! docker start "$SABNZBD_CONTAINER" >/dev/null; then
             fail "SABnzbd: did not start again; run: docker compose -f docker-compose.arr-stack.yml up -d sabnzbd"
             return
         fi
@@ -579,7 +619,7 @@ configure_prowlarr() {
         skip "Prowlarr: FlareSolverr proxy"
     else
         local fs_payload='{"name":"FlareSolverr","implementation":"FlareSolverr","configContract":"FlareSolverrSettings","fields":[{"name":"host","value":"http://localhost:8191"},{"name":"requestTimeout","value":60}],"tags":[]}'
-        if api_post "${BASE}/api/v1/indexerProxy" "application/json" "$fs_payload" "$AUTH" >/dev/null 2>&1; then
+        if api_post "${BASE}/api/v1/indexerProxy" "application/json" "$fs_payload" "$AUTH" >/dev/null; then
             ok "Prowlarr: added FlareSolverr proxy"
         else
             fail "Prowlarr: add FlareSolverr proxy"
@@ -611,7 +651,7 @@ configure_prowlarr() {
             fail "Prowlarr: add ${arr_name} (no ${arr_name} API key)"
         else
             local app_payload="{\"name\":\"${arr_name}\",\"syncLevel\":\"fullSync\",\"implementation\":\"${arr_name}\",\"configContract\":\"${arr_name}Settings\",\"fields\":[{\"name\":\"prowlarrUrl\",\"value\":\"http://gluetun:9696\"},{\"name\":\"baseUrl\",\"value\":\"http://${arr_ip}:${arr_port}\"},{\"name\":\"apiKey\",\"value\":\"${arr_key}\"},{\"name\":\"syncCategories\",\"value\":${arr_categories}}],\"tags\":[]}"
-            if api_post "${BASE}/api/v1/applications" "application/json" "$app_payload" "$AUTH" >/dev/null 2>&1; then
+            if api_post "${BASE}/api/v1/applications" "application/json" "$app_payload" "$AUTH" >/dev/null; then
                 ok "Prowlarr: added ${arr_name} application"
             else
                 fail "Prowlarr: add ${arr_name} application"
@@ -659,7 +699,7 @@ configure_prowlarr() {
 }
 PQ_JSON
 )
-        if api_post "${BASE}/api/v1/downloadclient" "application/json" "$pq_payload" "$AUTH" >/dev/null 2>&1; then
+        if api_post "${BASE}/api/v1/downloadclient" "application/json" "$pq_payload" "$AUTH" >/dev/null; then
             ok "Prowlarr: added qBittorrent download client (search-page grabs → category 'other')"
         else
             fail "Prowlarr: add qBittorrent download client"
@@ -691,7 +731,7 @@ PQ_JSON
 }
 PS_JSON
 )
-            if api_post "${BASE}/api/v1/downloadclient" "application/json" "$ps_payload" "$AUTH" >/dev/null 2>&1; then
+            if api_post "${BASE}/api/v1/downloadclient" "application/json" "$ps_payload" "$AUTH" >/dev/null; then
                 ok "Prowlarr: added SABnzbd download client (search-page grabs → category 'other')"
             else
                 fail "Prowlarr: add SABnzbd download client"
@@ -1098,7 +1138,7 @@ configure_seerr() {
         skip "Seerr: TV and anime metadata from TVDB"
     elif $DRY_RUN; then
         ok "Seerr: take TV and anime metadata from TVDB (currently $(json_extract "$providers" 'print(data.get("tv"), "/", data.get("anime"))'))"
-    elif ! api_put "${BASE}/api/v1/settings/metadatas" "application/json" '{"tv":"tvdb","anime":"tvdb"}' "$AUTH" >/dev/null 2>&1; then
+    elif ! api_put "${BASE}/api/v1/settings/metadatas" "application/json" '{"tv":"tvdb","anime":"tvdb"}' "$AUTH" >/dev/null; then
         fail "Seerr: set metadata providers to TVDB (HTTP ${HTTP_CODE:-none} — Seerr tests its TVDB connection before saving)"
     else
         providers=$(api_get "${BASE}/api/v1/settings/metadatas" "$AUTH") || true

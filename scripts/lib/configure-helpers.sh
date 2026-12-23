@@ -139,6 +139,20 @@ api_get()  { _api_request GET  "$@"; }
 api_post() { _api_request POST "$@"; }
 api_put()  { _api_request PUT  "$@"; }
 
+# Why an API refused a write, for the end of a ✗ line: ": <reason>", or
+# nothing when the body gives none. Sonarr and Radarr answer a failed
+# validation with a list of {errorMessage}; others send {message}.
+# Usage: resp=$(api_post ...) || fail "Thing: add it$(api_reason "$resp")"
+api_reason() {
+    local reason
+    reason=$(json_extract "$1" "
+items = data if isinstance(data, list) else [data]
+msgs = [str(i.get('errorMessage') or i.get('message') or '') for i in items if isinstance(i, dict)]
+print('; '.join(m for m in msgs if m)[:300])") || true
+    [[ -n "$reason" ]] && echo ": ${reason}"
+    return 0
+}
+
 # Wait for a service to respond (default 180s wall-clock timeout, override with WAIT_TIMEOUT)
 # 180s covers first-boot *arr DB migrations on slower NAS hardware.
 # Accepts 2xx, 3xx, and 401 (auth required = service is up)
@@ -472,7 +486,7 @@ if norm(cf.get('specifications') or []) != norm(want):
     print(json.dumps(cf))")
         if [[ -z "$updated_cf" ]]; then
             skip "${name}: ${cf_name} custom format"
-        elif api_put "${BASE}/api/v3/customformat/${cf_id}" "application/json" "$updated_cf" "$AUTH" >/dev/null 2>&1; then
+        elif api_put "${BASE}/api/v3/customformat/${cf_id}" "application/json" "$updated_cf" "$AUTH" >/dev/null; then
             ok "${name}: updated ${cf_name} custom format's conditions"
         else
             fail "${name}: update ${cf_name} custom format's conditions"
@@ -518,7 +532,7 @@ items = [i for i in data.get('formatItems', []) if i.get('format') != ${cf_id}]
 items.insert(0, {'format': ${cf_id}, 'name': '''${cf_name}''', 'score': ${cf_score}})
 data['formatItems'] = items
 print(json.dumps(data))")
-        if api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH" >/dev/null 2>&1; then
+        if api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH" >/dev/null; then
             ok "${name}: scored ${cf_name} at ${cf_score} in profile ${pid}"
         else
             fail "${name}: score ${cf_name} in profile ${pid}"
@@ -553,7 +567,7 @@ for p in data:
         updated_profile=$(json_extract "$profile" "
 data['cutoffFormatScore'] = ${cutoff}
 print(json.dumps(data))")
-        if api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH" >/dev/null 2>&1; then
+        if api_put "${BASE}/api/v3/qualityprofile/${pid}" "application/json" "$updated_profile" "$AUTH" >/dev/null; then
             ok "${name}: profile ${pid} upgrades until custom format score ${cutoff}"
         else
             fail "${name}: raise profile ${pid}'s upgrade-until custom format score to ${cutoff}"
@@ -589,7 +603,7 @@ ensure_propers_not_preferred() {
     updated=$(json_extract "$mm" "
 data['downloadPropersAndRepacks'] = 'doNotPrefer'
 print(json.dumps(data))")
-    if api_put "${BASE}/api/v3/config/mediamanagement" "application/json" "$updated" "$AUTH" >/dev/null 2>&1; then
+    if api_put "${BASE}/api/v3/config/mediamanagement" "application/json" "$updated" "$AUTH" >/dev/null; then
         ok "${name}: propers and repacks ranked by score (Do not Prefer)"
     else
         fail "${name}: set propers and repacks to Do not Prefer"
@@ -654,7 +668,7 @@ configure_arr_service() {
     if json_extract "$roots" "sys.exit(0 if any(r.get('path') == '${root_path}' for r in data) else 1)"; then
         skip "${name}: root folder ${root_path}"
     else
-        if api_post "${BASE}/api/v3/rootfolder" "application/json" "{\"path\":\"${root_path}\"}" "$AUTH" >/dev/null 2>&1; then
+        if api_post "${BASE}/api/v3/rootfolder" "application/json" "{\"path\":\"${root_path}\"}" "$AUTH" >/dev/null; then
             ok "${name}: added root folder ${root_path}"
         else
             fail "${name}: add root folder ${root_path}"
@@ -695,7 +709,7 @@ configure_arr_service() {
 }
 QBIT_JSON
 )
-        if api_post "${BASE}/api/v3/downloadclient" "application/json" "$qbit_payload" "$AUTH" >/dev/null 2>&1; then
+        if api_post "${BASE}/api/v3/downloadclient" "application/json" "$qbit_payload" "$AUTH" >/dev/null; then
             ok "${name}: added qBittorrent download client"
         else
             fail "${name}: add qBittorrent download client"
@@ -727,10 +741,11 @@ QBIT_JSON
 }
 SAB_JSON
 )
-            if api_post "${BASE}/api/v3/downloadclient" "application/json" "$sab_payload" "$AUTH" >/dev/null 2>&1; then
+            local sab_resp
+            if sab_resp=$(api_post "${BASE}/api/v3/downloadclient" "application/json" "$sab_payload" "$AUTH"); then
                 ok "${name}: added SABnzbd download client"
             else
-                fail "${name}: add SABnzbd download client"
+                fail "${name}: add SABnzbd download client$(api_reason "$sab_resp")"
             fi
         fi
     fi
@@ -751,7 +766,7 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
             skip "${name}: NFO metadata"
         else
             local meta_payload="{\"enable\":true,\"name\":\"Kodi (XBMC) / Emby\",\"id\":${meta_id},\"fields\":${metadata_fields},\"implementation\":\"XbmcMetadata\",\"configContract\":\"XbmcMetadataSettings\"}"
-            if api_put "${BASE}/api/v3/metadata/${meta_id}" "application/json" "$meta_payload" "$AUTH" >/dev/null 2>&1; then
+            if api_put "${BASE}/api/v3/metadata/${meta_id}" "application/json" "$meta_payload" "$AUTH" >/dev/null; then
                 ok "${name}: enabled NFO metadata"
             else
                 fail "${name}: enable NFO metadata"
@@ -764,13 +779,22 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     naming=$(api_get "${BASE}/api/v3/config/naming" "$AUTH") || true
     local rename_enabled
     rename_enabled=$(json_extract "$naming" "print(str(data.get('${naming_check}', False)).lower())")
+    # The PUT is validated as a whole config, so the TRaSH formats are laid
+    # over what the app holds rather than sent alone. Sent alone they had no
+    # id, and Sonarr also wants specialsFolderFormat, so both apps answered
+    # 400 on every install still on default naming (issue #99). An install
+    # renamed by hand was skipped, which is why this went unseen.
     if [[ "$rename_enabled" == "true" ]]; then
         skip "${name}: TRaSH naming (already customised)"
     else
-        if api_put "${BASE}/api/v3/config/naming" "application/json" "$naming_payload" "$AUTH" >/dev/null 2>&1; then
+        local merged_naming naming_resp
+        merged_naming=$(json_extract "[${naming:-null}, ${naming_payload}]" "cur, new = data; assert isinstance(cur, dict) and cur.get('id'); cur.update(new); print(json.dumps(cur))")
+        if [[ -z "$merged_naming" ]]; then
+            fail "${name}: set TRaSH naming scheme (could not read its current naming config)"
+        elif naming_resp=$(api_put "${BASE}/api/v3/config/naming" "application/json" "$merged_naming" "$AUTH"); then
             ok "${name}: set TRaSH naming scheme"
         else
-            fail "${name}: set TRaSH naming scheme"
+            fail "${name}: set TRaSH naming scheme$(api_reason "$naming_resp")"
         fi
     fi
 
@@ -965,7 +989,7 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
             skip "${name}: delay profile"
         else
             local delay_payload='{"enableUsenet":true,"enableTorrent":true,"preferredProtocol":"usenet","usenetDelay":0,"torrentDelay":30,"bypassIfHighestQuality":true,"order":2147483647,"tags":[]}'
-            if api_post "${BASE}/api/v3/delayprofile" "application/json" "$delay_payload" "$AUTH" >/dev/null 2>&1; then
+            if api_post "${BASE}/api/v3/delayprofile" "application/json" "$delay_payload" "$AUTH" >/dev/null; then
                 ok "${name}: added delay profile (Usenet 0, Torrent 30 min)"
             else
                 fail "${name}: add delay profile"

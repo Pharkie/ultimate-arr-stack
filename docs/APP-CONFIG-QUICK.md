@@ -71,7 +71,7 @@ Useful flags and knobs (the full list is in the script's header, `./scripts/conf
 | Sonarr | Root folder, qBittorrent + SABnzbd download clients, TRaSH naming, NFO metadata, custom formats (Reject ISO, Dolby Vision profile scoring), Usenet delay profile |
 | Radarr | Root folder, qBittorrent + SABnzbd download clients, TRaSH naming, NFO metadata, custom formats (Reject ISO, Dolby Vision profile scoring), Usenet delay profile |
 | Prowlarr | FlareSolverr proxy, Sonarr + Radarr app sync, qBittorrent + SABnzbd as its *own* download clients so the search page can grab (→ category `other`) |
-| SABnzbd | `other` category for Prowlarr search-page grabs (`/data/usenet/complete/other`) |
+| SABnzbd | `other` category for Prowlarr search-page grabs (`/data/usenet/complete/other`); `gluetun` and `sabnzbd.lan` in its hostname whitelist, so Sonarr, Radarr and Traefik can reach it |
 | Bazarr | English subtitle profile (found, adopted or created) + series/movie defaults pointing at it, Sonarr + Radarr connections (after the profile, so the first library sync gets it), subtitle sync (ffsubsync), Sub-Zero content mods |
 | Seerr | TV and anime metadata from TVDB (only once its setup wizard has run, see Step 3) |
 | Pi-hole | Upstream DNS set to the stack's dnscrypt-proxy (`172.20.0.6#5053`) |
@@ -94,7 +94,7 @@ Config (⚙️) → Folders → set **absolute paths**:
 - Temporary Download Folder: `/data/usenet/incomplete`
 - Completed Download Folder: `/data/usenet/complete`
 
-> For hardening settings and `.lan` hostname whitelist, see [SABnzbd Advanced Setup](APP-CONFIG-ADVANCED.md#sabnzbd-hardening-trash-recommended).
+> For hardening settings, see [SABnzbd Advanced Setup](APP-CONFIG-ADVANCED.md#sabnzbd-hardening-trash-recommended).
 
 ### 3. Prowlarr — Add your indexers
 

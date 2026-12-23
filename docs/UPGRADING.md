@@ -40,6 +40,15 @@ docker compose -f docker-compose.arr-stack.yml up -d  # Restarts containers with
 
 When upgrading across versions, check below for any action required.
 
+### v1.22.0 → v1.22.1
+
+Only `configure-apps.sh` changed. Pull, then re-run it: on an install whose Sonarr or Radarr couldn't add SABnzbd, or whose naming is still the default, it now does both.
+
+```bash
+cd $NAS_STACK_DIR && git pull
+./scripts/configure-apps.sh
+```
+
 ### v1.21.1 → v1.22.0
 
 Nothing to change by hand unless you use Private Internet Access. Pull, then let compose recreate what changed: gluetun (a new environment line) and the four services that share its network (never `--remove-orphans`):

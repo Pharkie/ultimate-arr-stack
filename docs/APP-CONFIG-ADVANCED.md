@@ -213,7 +213,7 @@ These settings follow [TRaSH Guides SABnzbd recommendations](https://trash-guide
 
 ### SABnzbd hostname whitelist (.lan DNS)
 
-If using Pi-hole local DNS, add `sabnzbd.lan` to the hostname whitelist:
+`configure-apps.sh` adds `gluetun` and `sabnzbd.lan` to SABnzbd's hostname whitelist; without them SABnzbd refuses Sonarr, Radarr and `sabnzbd.lan` with `403 Forbidden`. To add `sabnzbd.lan` by hand:
 - Config (⚙️) → Special → **host_whitelist** → add `sabnzbd.lan`
 - Save, then restart SABnzbd container
 
