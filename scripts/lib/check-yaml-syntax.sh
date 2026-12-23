@@ -50,7 +50,8 @@ check_yaml_syntax() {
             if ! err=$("$py" -c '
 import sys, yaml
 try:
-    yaml.safe_load(open(sys.argv[1]))
+    # Syntax only: compose has tags of its own (!reset, !override)
+    list(yaml.compose_all(open(sys.argv[1]), Loader=yaml.SafeLoader))
 except yaml.YAMLError as e:
     sys.exit(str(e))
 ' "$repo_root/$file" 2>&1); then

@@ -141,6 +141,28 @@ SONARR_API_KEY=$(docker exec sonarr cat /config/config.xml)
     assert_success
 }
 
+@test "check_yaml_syntax: broken YAML fails, compose's own tags pass" {
+    source "$REPO_ROOT/scripts/lib/check-yaml-syntax.sh"
+    # As in the hook: this repo's .venv, or a python3 that has PyYAML
+    local py t="$BATS_TEST_TMPDIR/yaml"
+    py=$(cd "$REPO_ROOT" && _find_python_with_yaml) || skip "no python3 with PyYAML"
+    git init -q "$t"
+    mkdir -p "$t/.venv/bin"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$py")" > "$t/.venv/bin/python3"
+    chmod +x "$t/.venv/bin/python3"
+    printf 'services:\n  a:\n    devices: !reset []\n' > "$t/good.yml"
+    git -C "$t" add good.yml
+    cd "$t"
+    run check_yaml_syntax
+    assert_success
+    assert_output --partial "OK: YAML syntax valid"
+    printf 'services:\n  a: [1, 2\n  b: 3\n' > "$t/bad.yml"
+    git -C "$t" add bad.yml
+    run check_yaml_syntax
+    assert_failure
+    assert_output --partial "Invalid YAML syntax in bad.yml"
+}
+
 @test "check_env_vars catches an undocumented variable" {
     source "$REPO_ROOT/scripts/lib/check-env-vars.sh"
 

@@ -7,6 +7,9 @@
 #   bats suite
 #   lint (actionlint, hadolint, shellcheck warnings) — the shellcheck step is advisory
 #   supply chain (trivy, sbom)
+# On every pull request and push too, and blocking once a repository admin
+# adds it to the required checks:
+#   fresh install
 # Diagnostic — nightly and on manual dispatch, never gate a merge:
 #   the trivy scan of every compose image, and the devcontainer build.
 #
@@ -178,6 +181,18 @@ jobs:
             --severity HIGH,CRITICAL --exit-code 1 \
             --skip-dirs node_modules --skip-dirs tests/bats-core \
             --skip-dirs tests/bats-support --skip-dirs tests/bats-assert .
+
+  fresh-install:
+    name: fresh install
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start the stack from .env.example and configure it twice
+        # The real compose file and configure-apps.sh, with empty volumes and a
+        # stand-in for the VPN. The script says what it can't cover.
+        run: ./tests/fresh-install/run.sh
 
   image-scan:
     name: nightly — trivy over every compose image
