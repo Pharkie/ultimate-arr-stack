@@ -18,18 +18,96 @@ setup() {
 # harness bug: if it passes, the production path genuinely works.
 scan_in_temp_repo() {
     local filename="$1" content="$2" t
-    t=$(mktemp -d)
+    t=$(mktemp -d "$BATS_TEST_TMPDIR/scan.XXXXXX")
     printf '%s\n' "$content" > "$t/$filename"
     git -C "$t" init -q
     git -C "$t" add -A
-    run bash -c "cd '$t' && source '$REPO_ROOT/scripts/lib/common.sh' \
-        && source '$REPO_ROOT/scripts/lib/check-secrets.sh' && check_secrets"
-    rm -rf "$t"
+    run bash -c "cd '$t' && source '$REPO_ROOT/scripts/lib/check-secrets.sh' && check_secrets"
 }
 
-# The fake key itself stays in tests/fixtures/, which check_secrets skips by
-# design. Inlining it here instead is not an option: this file is not exempt,
-# so the hook flags its own test suite and blocks the commit (it did).
+# Fake values are built from the word FAKE, so this file holds nothing the
+# scan would report. fake N prints N characters of FAKEFAKE...
+fake() { printf 'FAKE%.0s' $(seq 1 "$(( ($1 + 3) / 4 ))") | cut -c "1-$1"; }
+
+# Every pattern must catch what it is for. The Cloudflare one could not: its
+# placeholder filter had the word "token" in it, which is in the name.
+@test "check_secrets: every pattern catches its own kind of secret" {
+    local wg want line
+    wg="$(fake 43)="
+    while IFS='|' read -r want line; do
+        [[ -n "$want" ]] || continue
+        scan_in_temp_repo settings.txt "$line"
+        assert_failure
+        assert_output --partial "Possible $want in settings.txt:1"
+        refute_output --partial "FAKEFAKE"
+    done <<EOF
+WireGuard private key|WIREGUARD_PRIVATE_KEY=$wg
+WireGuard private key|      WIREGUARD_PRIVATE_KEY: $wg
+WireGuard private key|WIREGUARD_PRIVATE_KEY="$wg"
+WireGuard private key|PrivateKey = $wg
+WireGuard private key|WIREGUARD_PRESHARED_KEY=$wg
+Cloudflare API token|CF_DNS_API_TOKEN=$(fake 40)
+Cloudflare tunnel token or JWT|TUNNEL_TOKEN=eyJ$(fake 60)
+Cloudflare tunnel token or JWT|cloudflared tunnel run --token eyJ$(fake 60)
+bcrypt password hash|admin:\$2y\$05\$$(fake 53)
+bcrypt password hash|admin:\$\$2y\$\$05\$\$$(fake 53)
+Tailscale key|TS_AUTHKEY=tskey-auth-$(fake 20)
+webhook or push URL|VPN_CHECK_PUSH_URL=http://localhost:3001/api/push/$(fake 32)
+webhook or push URL|HA_WEBHOOK_URL=http://ha:8123/api/webhook/$(fake 24)
+API key or secret|SONARR_API_KEY=$(fake 32)
+API key or secret|SONARR_API_KEY="$(fake 32)"
+API key or secret|  api_key: $(fake 32)
+API key or secret|<ApiKey>$(fake 32)</ApiKey>
+auth token|Authorization: Bearer $(fake 24)
+password|QBIT_PASSWORD=$(fake 10)
+password|PIHOLE_UI_PASS=$(fake 10)
+password|OPENVPN_USER=$(fake 10)
+EOF
+}
+
+@test "check_secrets: a placeholder in the same file does not excuse a real key" {
+    scan_in_temp_repo .env.example "WIREGUARD_PRIVATE_KEY=your_wireguard_private_key_here
+WIREGUARD_PRIVATE_KEY=$(fake 43)="
+    assert_failure
+    assert_output --partial ".env.example:2"
+}
+
+@test "check_secrets: placeholders and references to variables pass" {
+    scan_in_temp_repo settings.txt 'WIREGUARD_PRIVATE_KEY=your_wireguard_private_key_here
+PIHOLE_UI_PASS=your_secure_pihole_password
+QBIT_PASSWORD="${QBIT_PASSWORD:-}"
+SONARR_API_KEY=$(docker exec sonarr cat /config/config.xml)
+# TS_AUTHKEY=tskey-auth-xxxxxxxxxxxx'
+    assert_success
+}
+
+@test "check_secrets: Markdown and file names with spaces are scanned" {
+    scan_in_temp_repo "my notes.md" "WIREGUARD_PRIVATE_KEY=$(fake 43)="
+    assert_failure
+    assert_output --partial "my notes.md:1"
+}
+
+# What is committed is the staged copy, whatever the file on disk says now.
+@test "check_secrets: a key that is staged and then deleted from the file is caught" {
+    local t="$BATS_TEST_TMPDIR/staged"
+    git init -q "$t"
+    echo "WIREGUARD_PRIVATE_KEY=$(fake 43)=" > "$t/a.env"
+    git -C "$t" add -A
+    echo "nothing" > "$t/a.env"
+    run bash -c "cd '$t' && source '$REPO_ROOT/scripts/lib/check-secrets.sh' && check_secrets"
+    assert_failure
+    assert_output --partial "a.env:1"
+}
+
+# The hook runs only for people who installed it. This runs in CI too.
+@test "check_secrets: this repository holds no secret" {
+    run bash -c "cd '$REPO_ROOT' && source scripts/lib/check-secrets.sh && check_secrets"
+    assert_success
+    assert_output ""
+}
+
+# The fake key itself stays in the one fixture check_secrets exempts. Inlining
+# it here is not an option: the hook would flag its own test suite.
 @test "check_secrets catches a known WireGuard key pattern" {
     scan_in_temp_repo docker-compose.secrets.yml \
         "$(cat "$REPO_ROOT/tests/fixtures/compose-with-secrets.yml")"
@@ -49,7 +127,7 @@ scan_in_temp_repo() {
                   "-----BEGIN ENCRYPTED PRIVATE KEY-----"; do
         scan_in_temp_repo id_leaked.pem "$header"
         assert_failure
-        assert_output --partial "Private key block detected"
+        assert_output --partial "private key block"
     done
 }
 
