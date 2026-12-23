@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Private Internet Access works: `VPN_REGIONS` sets gluetun's server region** (PR #97, from frankkienl). Gluetun knows PIA's servers only by region, so `VPN_COUNTRIES` could never select one, and gluetun stopped at start. `VPN_REGIONS` maps to `SERVER_REGIONS` and is empty by default: for Surfshark, NordVPN and AirVPN a region is a continent, and Mullvad and ProtonVPN have none, so a country name there stops gluetun too. PIA users empty `VPN_COUNTRIES` and set `VPN_REGIONS` (`.env.example`, `docs/SETUP.md`).
+
 ## [1.21.1] - 2026-12-21
 
 Pi-hole 2026.12.0 fixes 21 security advisories, 7 of them High, and dnscrypt-proxy 2.1.22 moves to post-quantum signed resolver lists.

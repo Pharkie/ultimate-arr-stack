@@ -419,7 +419,7 @@ Add your VPN credentials to `.env`. Gluetun supports 30+ providers—find yours 
    VPN_COUNTRIES=United Kingdom
    ```
 
-> **Note:** `VPN_COUNTRIES` in your `.env` maps to Gluetun's `SERVER_COUNTRIES` env var.
+> **Note:** `VPN_COUNTRIES` in your `.env` maps to Gluetun's `SERVER_COUNTRIES` env var, and `VPN_REGIONS` to `SERVER_REGIONS`. Leave `VPN_REGIONS` empty for Surfshark: its regions are continents.
 
 </details>
 
@@ -434,6 +434,8 @@ See the Gluetun wiki for your provider:
 - [All providers](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers)
 
 Update `.env` with your provider's required variables.
+
+**Private Internet Access:** gluetun knows PIA's servers by region, not country, and won't start with `VPN_COUNTRIES` set. Leave `VPN_COUNTRIES=` empty and set `VPN_REGIONS` to a region from [gluetun's list](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/private-internet-access.md), e.g. `VPN_REGIONS=Netherlands`.
 
 </details>
 
