@@ -197,6 +197,40 @@ EOF
     assert_output --partial "broken link to 'docs/MISSING.md'"
 }
 
+# Each of these used to pass: only plain links to .md files were followed.
+@test "check_doc_links: follows images, scripts, titles, reference links and HTML" {
+    local t="$BATS_TEST_TMPDIR/links" line
+    git init -q "$t"
+    while IFS= read -r line; do
+        printf '# Doc\n\n%s\n' "$line" > "$t/README.md"
+        git -C "$t" add -A
+        run bash -c "cd '$t' && source '$REPO_ROOT/scripts/lib/check-doc-links.sh' && check_doc_links"
+        assert_failure
+        assert_output --partial "README.md:3 — broken link to 'gone."
+    done <<'EOF'
+![a picture](gone.png)
+Run [this](gone.sh).
+See [the guide](gone.md "The guide").
+[guide]: gone.md
+<img src="gone.png" width="10">
+<a href="gone.md">guide</a>
+EOF
+}
+
+@test "check_doc_links: good links pass, a file outside git does not" {
+    local t="$BATS_TEST_TMPDIR/good"
+    git init -q "$t"
+    mkdir -p "$t/docs"
+    touch "$t/docs/a.png" "$t/run.sh"
+    printf '# Doc\n\n![p](docs/a.png) [s](run.sh "t") [d](docs/) [l](run.sh#L1) [w](https://example.com/x.md) `[c](code.md)`\n' > "$t/README.md"
+    git -C "$t" add -A
+    run bash -c "cd '$t' && source '$REPO_ROOT/scripts/lib/check-doc-links.sh' && check_doc_links"
+    assert_success
+    git -C "$t" rm -q --cached run.sh
+    run bash -c "cd '$t' && source '$REPO_ROOT/scripts/lib/check-doc-links.sh' && check_doc_links"
+    assert_failure
+}
+
 # --- image versions --------------------------------------------------------
 #
 # curl is replaced by a stub on PATH that serves canned registry answers, so
@@ -441,6 +475,26 @@ run_hook() {
     assert_success
     assert_output --partial "WARNING: Your domain 'example-custom.test' is hardcoded"
     assert_output --partial "PASSED: All checks passed"
+}
+
+# A commit of only renames or only deletions used to print "No files staged"
+# and skip every check. Runs on any bash: one failure is counted, in an `if`.
+@test "pre-commit: a commit that only renames, or only deletes, is still checked" {
+    local change
+    for change in "mv GUIDE.md MANUAL.md" "rm -q GUIDE.md"; do
+        # run_hook removes the repo when it is done
+        HOOK_T="$BATS_TEST_TMPDIR/repo"
+        git init -q "$HOOK_T"
+        printf 'See [the guide](GUIDE.md).\n' > "$HOOK_T/README.md"
+        printf 'The guide\n' > "$HOOK_T/GUIDE.md"
+        git -C "$HOOK_T" add -A
+        git -C "$HOOK_T" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm init
+        # shellcheck disable=SC2086  # a git command and its arguments
+        git -C "$HOOK_T" $change
+        run_hook
+        assert_failure
+        assert_output --partial "broken link to 'GUIDE.md'"
+    done
 }
 
 # check_hardcoded_domain returns 1 when it finds the NAS hostname, and the hook

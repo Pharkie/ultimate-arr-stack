@@ -32,7 +32,7 @@ check_yaml_syntax() {
     repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || repo_root="."
 
     local staged_compose
-    staged_compose=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null | grep -E '\.ya?ml$')
+    staged_compose=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null | grep -E '\.ya?ml$')
 
     if [[ -z "$staged_compose" ]]; then
         echo "    SKIP: No YAML files staged"
