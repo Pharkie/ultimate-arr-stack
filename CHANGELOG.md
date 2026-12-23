@@ -4,15 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [1.22.1] - 2026-12-23
 
-`configure-apps.sh` sets the TRaSH naming and adds SABnzbd to Sonarr and Radarr on a fresh install, and `--verbose` says why a step failed.
+`configure-apps.sh` sets the TRaSH naming and adds SABnzbd to Sonarr and Radarr on a fresh install, and `--verbose` says why a step failed. The weekly update check no longer hides a pin it couldn't check.
 
 ### Fixed
 - **TRaSH naming is set on a fresh install** (issue #99, from VsevolodGolovanov). Sonarr and Radarr check a naming change as a whole config, and the script sent only the TRaSH formats: no `id`, and for Sonarr no specials folder format. Both answered 400 on every install still on default naming, and an install that had been renamed by hand was skipped, so it went unseen. The formats are now laid over the app's own naming config.
 - **Sonarr and Radarr can add SABnzbd on a fresh install** (issue #99). SABnzbd answers only to host names in its `host_whitelist`, and a fresh install lists just its container ID, so Sonarr and Radarr, which reach it as `gluetun:8080`, got 403. The SABnzbd section now adds `gluetun` and `sabnzbd.lan`, which also lets `sabnzbd.lan` through Traefik, and the change takes effect without a restart.
-- **`--verbose` shows why a request failed.** Most writes threw away the error output that `--verbose` prints, so it changed nothing (issue #99). A refused download client or naming change now also gives the app's reason on the ✗ line, without `--verbose`.
+- **`--verbose` shows why a request failed.** Most writes threw away the error output that `--verbose` prints, so it changed nothing (issue #99). A refused download client or naming change now also gives the app's reason on the ✗ line, without `--verbose`, with any API key in it masked.
+- **The weekly update check keeps its issue open while a pin can't be checked.** An image or action whose lookup failed was listed only in the job's step summary, which needs a GitHub sign-in to read, and with nothing else behind the run closed the issue as current. It is now listed under "Not checked" in the issue until a week checks it, and the report is in the job log too.
 
 ### Changed
 - **`SABNZBD_CONTAINER` and `SABNZBD_PORT` point the SABnzbd section at a throwaway SABnzbd**, as `BAZARR_CONTAINER` and `SEERR_CONTAINER` do for theirs. Pair with `--only sabnzbd`.
+- **`docs/TROUBLESHOOTING.md`: what to do when gluetun's group sits at `Created` after a recreate**, waiting for compose to delete a large old container.
 
 ## [1.22.0] - 2026-12-23
 

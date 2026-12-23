@@ -294,6 +294,13 @@ cd /volume1/docker/arr-stack
 docker compose -f docker-compose.arr-stack.yml up -d qbittorrent sabnzbd prowlarr flaresolverr
 ```
 
+**If the new containers sit at `Created` for minutes:** compose starts none of gluetun's group until every old container is deleted, and deleting one with a large writable layer can take minutes on a busy NAS. The VPN stack is down meanwhile: on 2026-12-23 an old FlareSolverr, running since September, took 12 minutes. `docker ps -a --filter status=created` lists them, and starting them by hand brought the stack back:
+
+```bash
+docker start gluetun
+docker start qbittorrent sabnzbd prowlarr flaresolverr
+```
+
 **If that compose command hangs:** a dependent that died mid-netns-join can land in a `Dead` state that dockerd can never remove (`docker rm -f` → "removal of container is already in progress", forever). Compose then wedges trying to replace it, or leaves the replacement under a hash-prefixed name (`<id>_flaresolverr`). The only cure is a Docker daemon restart, which also clears the Dead container (observed 2026-08-01 with flaresolverr; check nobody is streaming first):
 
 ```bash

@@ -9,8 +9,10 @@
 # locally too, from anywhere in the repo; the Actions part needs gh.
 #
 # Exit codes:
-#   0   everything it checked is current
-#   10  at least one newer version is available
+#   0   everything is checked and current
+#   10  at least one newer version is available, or a pin couldn't be
+#       checked. An unchecked pin keeps the issue open, listed under "Not
+#       checked", so a lookup that fails every week can't fall behind unseen.
 #   1   the check could not run: no network, nothing to check, or no image
 #       lookup answered. A check that saw nothing is not "all current", so
 #       this must fail the workflow rather than close the issue.
@@ -89,13 +91,14 @@ fi
 
 if [[ ${#image_rows[@]} -eq 0 && ${#action_rows[@]} -eq 0 ]]; then
     echo "All ${checked} images and ${actions_checked} GitHub Actions checked are on their newest release."
-    if [[ ${#skip_lines[@]} -gt 0 ]]; then
-        echo
-        echo "### Not checked"
-        echo
-        printf '%s\n' "${skip_lines[@]}"
-    fi
-    exit 0
+    [[ ${#skip_lines[@]} -eq 0 ]] && exit 0
+    echo
+    echo "### Not checked"
+    echo
+    echo "These couldn't be checked this week. The issue stays open until a week checks them."
+    echo
+    printf '%s\n' "${skip_lines[@]}"
+    exit 10
 fi
 
 echo "These pins have a newer release. Each bump is tested on the NAS before it reaches \`main\` (CLAUDE.md, \"Deploying to the NAS\"); read the release notes of a major version first."
@@ -120,6 +123,8 @@ fi
 if [[ ${#skip_lines[@]} -gt 0 ]]; then
     echo
     echo "### Not checked"
+    echo
+    echo "These couldn't be checked this week. The issue stays open until a week checks them."
     echo
     printf '%s\n' "${skip_lines[@]}"
 fi
