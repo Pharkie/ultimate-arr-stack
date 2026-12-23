@@ -41,7 +41,7 @@ A full review of the repo, and the first time a new install was tested from star
 - **`UPGRADING.md` covers old versions**: what to do when you're several behind, and notes for v1.7.23 and v1.9.0. Before v1.9.0, a folder not called `arr-stack` needs its volumes copied, or every app starts blank. The guide used to say otherwise.
 
 ### Added
-- **Every pull request tries a fresh install.** CI starts the stack from `.env.example` with nothing set up, runs `configure-apps.sh` twice, and fails if a step fails or the second run changes anything. Run against the scripts from before their fixes, it caught issues #98 and #99.
+- **Every pull request tries a fresh install and a restore.** CI starts the stack from `.env.example` with nothing set up, and runs `configure-apps.sh` twice. Then it backs up, starts from nothing and restores with the guide's own commands. It fails if a step fails, the second run changes anything or a setting doesn't come back. Run against the scripts from before their fixes, it caught issues #98 and #99.
 - **Tests for what the stack exposes**: gluetun's killswitch stays on, only the listed ports are published, and every service has a healthcheck.
 
 ### Contributors
