@@ -20,7 +20,7 @@ get_all_tracked_files() {
 # Get staged files (for change-specific checks)
 # Returns: newline-separated list of file paths
 get_staged_files() {
-    git diff --cached --name-only --diff-filter=ACM 2>/dev/null | grep -v '^\.env$'
+    git diff --cached --name-only --diff-filter=ACMR 2>/dev/null | grep -v '^\.env$'
 }
 
 # Combine staged and tracked files, deduplicated

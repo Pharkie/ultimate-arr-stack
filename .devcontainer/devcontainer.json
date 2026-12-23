@@ -9,7 +9,7 @@
   // (confirmed by binary inspection — same path as CLI, no VS Code SecretStorage).
   // Bind-mounting host ~/.claude makes this immune to rebuilds AND docker prune.
   // Official ref: https://github.com/anthropics/claude-code/tree/main/.devcontainer
-  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude ${localEnv:HOME}/Screenshots ${localEnv:HOME}/.config/gh",
+  "initializeCommand": "mkdir -p ${localEnv:HOME}/.claude ${localEnv:HOME}/Screenshots ${localEnv:HOME}/.config/gh && touch ${localEnv:HOME}/.gitconfig",
   "mounts": [
     "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind",
     "source=${localEnv:HOME}/.gitconfig,target=/home/vscode/.gitconfig,type=bind,readonly",
@@ -28,8 +28,7 @@
   "customizations": {
     "vscode": {
       "settings": {
-        "terminal.integrated.defaultProfile.linux": "zsh",
-        "claudeCode.initialPermissionMode": "bypassPermissions"
+        "terminal.integrated.defaultProfile.linux": "zsh"
       },
       "extensions": [
         "ms-azuretools.vscode-docker",

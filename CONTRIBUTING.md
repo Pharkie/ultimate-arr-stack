@@ -50,12 +50,12 @@ Internet → Cloudflare Tunnel (or Router Port Forward 80→8080, 443→8443)
                             ▼
            Traefik (listening on 8080/8443 on NAS)
                             │
-                            ├─► Jellyfin, Seerr, Bazarr (Direct)
+                            ├─► Jellyfin, Seerr, Sonarr, Radarr, Bazarr (Direct)
                             │
                             └─► Gluetun (VPN Gateway)
                                     │
-                                    └─► qBittorrent, Sonarr, Radarr, Prowlarr
-                                        (Privacy-protected services)
+                                    └─► qBittorrent, SABnzbd, Prowlarr, FlareSolverr
+                                        (their traffic leaves through the VPN)
 ```
 
 ### Multi-File Architecture
@@ -81,10 +81,10 @@ This project uses **separate Docker Compose files** for each layer:
 
 ```
 /volume1/
-├── Media/
-│   ├── downloads/    # qBittorrent
-│   ├── tv/           # TV shows
-│   └── movies/       # Movies
+├── data/                  # MEDIA_ROOT
+│   ├── media/             # The library: tv/ and movies/
+│   ├── torrents/          # qBittorrent: tv/ and movies/
+│   └── usenet/            # SABnzbd: incomplete/ and complete/
 └── docker/
     └── arr-stack/
         ├── traefik/       # User-edited (bind mount)
@@ -130,19 +130,22 @@ The actual `.yml` files are gitignored, so:
 
 `.github/workflows/ci.yml` runs on pull requests to `main`, on pushes to `main`, nightly, and on manual dispatch. It does not replace the rule that every change is tested on the NAS before it reaches `main` — nothing in CI can reach the stack — it front-loads the checks that don't need it, and it is the only gate a contributor without the local hooks passes through.
 
+A first-time contributor's pull request runs no checks until you press **Approve and run** on it. Do that, and wait for the result, before you merge: an admin can merge without it.
+
 Branch protection on `main` requires the three blocking jobs by name. The names below are exact: rename one in the workflow and it silently drops out of the gate.
 
 | job | what it runs | blocks merge? |
 |---|---|---|
 | `bats suite` | `./setup-hooks.sh`, then `tests/run-tests.sh`: compose validity, ports and IPs, secrets hygiene, env documentation, doc links, container posture, shellcheck at `error`, the unit tests for `configure-apps.sh`, and the architecture rules (download clients inside gluetun's namespace, project names, the `arr-stack` subnet pins). The pre-commit hook runs its own eleven checks; the two overlap in intent, and the bats suite drives several of the hook's check functions directly. Registry-tag checks are guaranteed a network here. The TAP results go to the run summary. | yes |
-| `lint (actionlint, hadolint, shellcheck warnings)` | actionlint over the workflows (its image bundles shellcheck, so the `run:` blocks are checked too); hadolint over the devcontainer Dockerfile with `.hadolint.yaml`; shellcheck at `warning` over `scripts/pre-commit` and every tracked `*.sh` — advisory: printed and annotated, never fails the job, though a shellcheck that cannot run at all does | yes, except the advisory step |
+| `lint (actionlint, hadolint, shellcheck warnings)` | actionlint over the workflows (its image bundles shellcheck, so the `run:` blocks are checked too); hadolint over the devcontainer Dockerfile with `.hadolint.yaml`; shellcheck at `warning` over `scripts/pre-commit`, qBittorrent's `bind-vpn-interface` and every tracked `*.sh` — advisory: printed and annotated, never fails the job, though a shellcheck that cannot run at all does | yes, except the advisory step |
 | `supply chain (trivy, sbom)` | resolves a `package-lock.json` (gitignored, so CI writes one with `npm install --package-lock-only`; without it neither tool sees any JavaScript); syft SBOM, SPDX + CycloneDX, uploaded as the `sbom` artifact; trivy over the tree for vulnerabilities, misconfiguration and secrets, failing at HIGH/CRITICAL. Both include npm dev dependencies (the only kind this repo has) and skip `node_modules` and the vendored bats submodules | yes |
-| `nightly — trivy over every compose image` | trivy (vulnerabilities, `linux/amd64` as on the NAS) over every image the compose files use, listed by `docker compose config --profile '*'` so profile-gated services such as configarr are included — JSON reports in the `trivy-images` artifact and a per-image count table in the run summary (an image that could not be scanned is a row that says so) | never — diagnostic |
+| `fresh install` | `tests/fresh-install/run.sh`: starts the real `docker-compose.arr-stack.yml` from `.env.example` with empty volumes (a placeholder stands in for the VPN), then runs `configure-apps.sh` twice. Every container must turn healthy, the first run must have no failures and the second must change nothing | once an admin adds it to the required checks |
+| `nightly — trivy over every compose image` | trivy (vulnerabilities, `linux/amd64` as on the NAS) over every image the compose files use, listed by `docker compose config --profile '*'` so profile-gated services such as configarr are included — JSON reports in the `trivy-images` artifact and a per-image count table in the run summary (an image that could not be scanned is a row that says so, and fails the run) | never — diagnostic |
 | `nightly — the devcontainer builds` | a `docker build` of the devcontainer Dockerfile, which nothing else builds | never — diagnostic |
 
 `.github/workflows/updates.yml` is separate: on Mondays at 06:17 UTC, and on manual dispatch, `scripts/report-updates.sh` checks every compose image and SHA-pinned action for a newer release, and `scripts/sync-update-issue.sh` keeps one issue labelled `updates-available` open while anything is behind (a comment each time the list changes, closed when nothing is). A run that couldn't check fails instead of closing the issue. It changes no file: bumps are made by hand and tested on the NAS. Run the report locally with `scripts/report-updates.sh`.
 
-Run the blocking checks locally before pushing: `./setup-hooks.sh && ./tests/run-tests.sh` is the whole `bats suite` job. The lint and supply-chain steps each run one digest-pinned image, named in the job's `env:` block — copy the step's `docker run` line with that image to reproduce it (the trivy scan expects the `trivy-cache` volume that the database-fetch step fills). [`docs/QUALITY-CONTROL-MAP.md`](docs/QUALITY-CONTROL-MAP.md) says which surface covers which capability, and where nothing does.
+Run the blocking checks locally before pushing: `./setup-hooks.sh && ./tests/run-tests.sh` is the whole `bats suite` job, and `tests/fresh-install/run.sh` is the `fresh install` one (Linux only, and never on your NAS: it deletes the containers and volumes it uses, so it refuses to start where they exist). The lint and supply-chain steps each run one digest-pinned image, named in the job's `env:` block — copy the step's `docker run` line with that image to reproduce it (the trivy scan expects the `trivy-cache` volume that the database-fetch step fills). [`docs/QUALITY-CONTROL-MAP.md`](docs/QUALITY-CONTROL-MAP.md) says which surface covers which capability, and where nothing does.
 
 ### Pinning policy
 
@@ -160,7 +163,7 @@ This repo includes validation hooks that run on `git commit`:
 
 | Check | Blocks? | Purpose |
 |-------|---------|---------|
-| Secrets | Yes | Detects real API keys, private keys, bcrypt hashes |
+| Secrets | Yes | Detects real API keys, tokens, passwords, private keys and bcrypt hashes in what you are committing |
 | Env vars | Yes | Ensures compose `${VAR}` are documented in `.env.example` |
 | YAML syntax | Yes | Catches invalid YAML before it breaks deployment |
 | Port/IP conflicts | Yes | Detects host ports or static IPs used twice, across every compose file (reads `docker compose config`; skipped without docker compose or python3) |
@@ -168,6 +171,10 @@ This repo includes validation hooks that run on `git commit`:
 | Hardcoded domain | Warn | Detects your domain in tracked files (may be intentional) |
 | NAS .env backup | Warn | Checks `.env.nas.backup` matches NAS |
 | Uptime monitors | Warn | Checks Uptime Kuma monitors match services |
+| Duplicate `.lan` names | Warn | Finds a `.lan` name set twice in Pi-hole's config on the NAS |
+| Domain accessibility | Warn | Checks your `.lan` and external addresses answer |
+| Image updates | Warn | Lists newer versions of the pinned images |
+| Doc links | Yes | Finds links and images in the docs that point at nothing |
 
 **Security note**: The secrets and hardcoded domain checks scan **all tracked files** in the repo, not just staged changes. This catches issues that may have been committed before these checks existed.
 
@@ -177,13 +184,11 @@ This repo includes validation hooks that run on `git commit`:
 ./setup-hooks.sh
 ```
 
-### Optional: PyYAML for full YAML validation
+Once per clone is enough: every worktree shares the hook, and each commit runs the checks of the worktree it is made in. If you installed the hook a while ago and commits run old checks, run it once more.
 
-The YAML syntax check works best with PyYAML installed. Without it, only basic checks (tab detection) run.
+### PyYAML for full YAML validation
 
-```bash
-pip3 install --break-system-packages --user pyyaml
-```
+The YAML syntax check works best with PyYAML installed. `./setup-hooks.sh` sets that up, in `.venv` if your system Python doesn't have it. Without it the check uses `docker compose config`, which reads only the compose files, and without that it says SKIPPED.
 
 ### Test manually
 
@@ -194,7 +199,7 @@ pip3 install --break-system-packages --user pyyaml
 ### Uninstall
 
 ```bash
-rm .git/hooks/pre-commit
+rm "$(git rev-parse --git-common-dir)/hooks/pre-commit"
 ```
 
 ### SSH-based Checks (NAS .env backup, Uptime monitors)
@@ -300,7 +305,7 @@ Without the `gh release edit` step, the release stays Draft and won't show as La
 scripts/
 ├── arr-backup.sh           # Backup all Docker named volumes
 ├── fix-radarr-paths.sh     # Fix Radarr paths after TRaSH naming organize
-├── pre-commit              # Main hook (symlinked from .git/hooks/)
+├── pre-commit              # Main hook (setup-hooks.sh installs a file in .git/hooks/ that runs it)
 └── lib/
     ├── common.sh               # Shared functions (NAS config, SSH, file scanning)
     ├── check-secrets.sh        # Detect API keys, private keys

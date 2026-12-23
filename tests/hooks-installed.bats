@@ -8,9 +8,9 @@
 #   - in the COMMON git dir's hooks/, which every worktree shares (a hook in
 #     one worktree's private git dir is never run), and git must not have been
 #     pointed elsewhere by core.hooksPath;
-#   - a symlink to scripts/pre-commit in a checkout of THIS repository, as
-#     setup-hooks.sh makes it (a copy goes stale; a link to another clone
-#     runs that clone's checks);
+#   - exactly the file setup-hooks.sh writes, which runs the scripts/pre-commit
+#     of the worktree being committed (a copy goes stale; a symlink runs one
+#     checkout's code for all of them, and nothing at all once that is gone);
 #   - executable.
 #
 # The negatives build throwaway repos and install with the real
@@ -23,23 +23,13 @@ setup() {
 # canon DIR: DIR with symlinks resolved (macOS temp paths go via /private).
 canon() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
 
-# Follow a chain of symlinks, bash 3.2 style (no readlink -f on older macOS).
-resolve_link() {
-    local p="$1" l
-    while [ -L "$p" ]; do
-        l="$(readlink "$p")"
-        case "$l" in
-            /*) p="$l" ;;
-            *) p="$(dirname "$p")/$l" ;;
-        esac
-    done
-    printf '%s/%s\n' "$(canon "$(dirname "$p")")" "$(basename "$p")"
-}
+# The hook as setup-hooks.sh in $1 writes it: the heredoc in that script.
+expected_hook() { sed -n "/<<'EOF'\$/,/^EOF\$/p" "$1/setup-hooks.sh" | sed '1d;$d'; }
 
 # hook_problem REPO_DIR: succeed silently if git in REPO_DIR would run the
 # pre-commit hook setup-hooks.sh installs; otherwise print why not and fail.
 hook_problem() {
-    local repo="$1" common hooks hook target tdir troot tcommon
+    local repo="$1" common hooks hook
     common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" ||
         { echo "not a git repository: $repo"; return 1; }
     common="$(canon "$common")"
@@ -55,26 +45,16 @@ hook_problem() {
         echo "no pre-commit hook at $hook: run ./setup-hooks.sh"
         return 1
     fi
-    if [ ! -L "$hook" ]; then
-        echo "$hook is a copy, not a symlink to scripts/pre-commit, so it goes stale: run ./setup-hooks.sh"
+    if [ -L "$hook" ]; then
+        echo "$hook is a symlink (-> $(readlink "$hook")), which runs that checkout's code in every worktree: run ./setup-hooks.sh"
         return 1
     fi
-    if [ ! -e "$hook" ]; then
-        echo "$hook is a dangling symlink (-> $(readlink "$hook")): run ./setup-hooks.sh"
-        return 1
-    fi
-    target="$(resolve_link "$hook")"
-    tdir="$(dirname "$target")"
-    troot="$(git -C "$tdir" rev-parse --show-toplevel 2>/dev/null)" && troot="$(canon "$troot")"
-    tcommon="$(git -C "$tdir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
-        tcommon="$(canon "$tcommon")"
-    # Any worktree of this repository will do: the hook is shared by all of them.
-    if [ "$tcommon" != "$common" ] || [ "$target" != "$troot/scripts/pre-commit" ]; then
-        echo "$hook points at $target, not scripts/pre-commit in a checkout of this repository"
+    if [ "$(cat "$hook")" != "$(expected_hook "$repo")" ]; then
+        echo "$hook is not the hook setup-hooks.sh installs: run ./setup-hooks.sh"
         return 1
     fi
     if [ ! -x "$hook" ]; then
-        echo "$hook -> $target is not executable, so git silently skips it"
+        echo "$hook is not executable, so git silently skips it"
         return 1
     fi
 }
@@ -157,39 +137,73 @@ install_hook() {
     assert_output --partial "(core.hooksPath)"
 }
 
-@test "FAILS: a copy of the hook instead of the symlink" {
+@test "FAILS: a copy of scripts/pre-commit" {
     make_repo "$BATS_TEST_TMPDIR/r"
     cp "$BATS_TEST_TMPDIR/r/scripts/pre-commit" "$BATS_TEST_TMPDIR/r/.git/hooks/pre-commit"
     run hook_problem "$BATS_TEST_TMPDIR/r"
     assert_failure
-    assert_output --partial "is a copy, not a symlink"
+    assert_output --partial "is not the hook setup-hooks.sh installs"
 }
 
-@test "FAILS: a symlink to another repository's scripts/pre-commit" {
-    make_repo "$BATS_TEST_TMPDIR/r"
-    make_repo "$BATS_TEST_TMPDIR/other"
-    ln -s "$BATS_TEST_TMPDIR/other/scripts/pre-commit" "$BATS_TEST_TMPDIR/r/.git/hooks/pre-commit"
-    run hook_problem "$BATS_TEST_TMPDIR/r"
+@test "FAILS: the symlink older versions installed; setup-hooks.sh replaces it and leaves its target alone" {
+    local r="$BATS_TEST_TMPDIR/r"
+    make_repo "$r"
+    ln -s "$r/scripts/pre-commit" "$r/.git/hooks/pre-commit"
+    run hook_problem "$r"
     assert_failure
-    assert_output --partial "not scripts/pre-commit in a checkout of this repository"
-}
-
-@test "FAILS: a dangling symlink" {
-    make_repo "$BATS_TEST_TMPDIR/r"
-    install_hook "$BATS_TEST_TMPDIR/r"
-    rm "$BATS_TEST_TMPDIR/r/scripts/pre-commit"
-    run hook_problem "$BATS_TEST_TMPDIR/r"
-    assert_failure
-    assert_output --partial "dangling symlink"
+    assert_output --partial "is a symlink"
+    install_hook "$r"
+    run hook_problem "$r"
+    assert_success
+    git -C "$r" diff --exit-code -- scripts/pre-commit
 }
 
 @test "FAILS: the hook is not executable" {
     make_repo "$BATS_TEST_TMPDIR/r"
     install_hook "$BATS_TEST_TMPDIR/r"
-    chmod -x "$BATS_TEST_TMPDIR/r/scripts/pre-commit"
+    chmod -x "$BATS_TEST_TMPDIR/r/.git/hooks/pre-commit"
     run hook_problem "$BATS_TEST_TMPDIR/r"
     assert_failure
     assert_output --partial "is not executable, so git silently skips it"
+}
+
+# says DIR WORD: make DIR's scripts/pre-commit print WORD.
+says() { printf '#!/bin/sh\necho "checks from %s"\n' "$2" > "$1/scripts/pre-commit"; }
+
+@test "each worktree runs its own checks, whichever one installed the hook" {
+    local r="$BATS_TEST_TMPDIR/r" wt="$BATS_TEST_TMPDIR/wt"
+    make_repo "$r"
+    git -C "$r" worktree add -q "$wt"
+    install_hook "$wt"
+    says "$r" main
+    says "$wt" worktree
+    run git -C "$r" commit --allow-empty -m a
+    assert_success
+    assert_output --partial "checks from main"
+    run git -C "$wt" commit --allow-empty -m b
+    assert_success
+    assert_output --partial "checks from worktree"
+    # From a subfolder too
+    run git -C "$wt/scripts" commit --allow-empty -m c
+    assert_output --partial "checks from worktree"
+    # And the main checkout still has its hook when the installer's is gone
+    git -C "$r" worktree remove --force "$wt"
+    run git -C "$r" commit --allow-empty -m d
+    assert_output --partial "checks from main"
+}
+
+@test "a worktree whose checks are missing or not executable cannot commit" {
+    local r="$BATS_TEST_TMPDIR/r"
+    make_repo "$r"
+    install_hook "$r"
+    chmod -x "$r/scripts/pre-commit"
+    run git -C "$r" commit --allow-empty -m a
+    assert_failure
+    assert_output --partial "COMMIT STOPPED"
+    mv "$r/scripts/pre-commit" "$r/scripts/moved"
+    run git -C "$r" commit --allow-empty -m b
+    assert_failure
+    assert_output --partial "COMMIT STOPPED"
 }
 
 @test "why the executable check exists: git commits straight past a non-executable hook" {
@@ -198,7 +212,7 @@ install_hook() {
     printf '#!/bin/sh\necho blocked; exit 1\n' > "$BATS_TEST_TMPDIR/r/scripts/pre-commit"
     run git -C "$BATS_TEST_TMPDIR/r" commit -q --allow-empty -m executable
     assert_failure
-    chmod -x "$BATS_TEST_TMPDIR/r/scripts/pre-commit"
+    chmod -x "$BATS_TEST_TMPDIR/r/.git/hooks/pre-commit"
     run git -C "$BATS_TEST_TMPDIR/r" -c advice.ignoredHook=false commit -q --allow-empty -m ignored
     assert_success
 }

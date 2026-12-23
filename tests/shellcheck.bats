@@ -25,13 +25,13 @@ setup() {
     fi
 }
 
-# scripts/pre-commit has no extension, so it is named here; everything else
-# is any *.sh git tracks. Submodule contents (bats) are not listed by git
+# Two scripts have no extension, so they are named here; everything else is
+# any *.sh git tracks. Submodule contents (bats) are not listed by git
 # ls-files in the superproject. Paths are relative to the repo root.
 discover_scripts() {
     (
         cd "$REPO_ROOT" || exit 1
-        { echo scripts/pre-commit; git ls-files -- '*.sh'; } |
+        { printf '%s\n' scripts/pre-commit qbittorrent/custom-services.d/bind-vpn-interface; git ls-files -- '*.sh'; } |
             while read -r f; do [ -f "$f" ] && echo "$f"; done |
             sort -u
     )
@@ -55,6 +55,7 @@ run_shellcheck() {
     # Nothing found would make the next test pass while checking nothing.
     [ -n "$output" ] || fail "discovery found no shell scripts"
     assert_line "scripts/pre-commit"
+    assert_line "qbittorrent/custom-services.d/bind-vpn-interface"
     assert_line "scripts/lib/common.sh"
 }
 

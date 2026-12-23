@@ -1,20 +1,12 @@
 #!/bin/bash
 # Check for broken internal links in markdown documentation
-# Returns errors for broken file references and anchor links
+# Returns errors for broken file references and anchor links. Follows inline
+# links and images, [ref]: definitions, and href=/src= in HTML. A target must
+# be a file or folder in git: one that exists only on this machine is broken
+# for everyone else.
 
 # Source common functions
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
-
-# Convert a markdown heading to its GitHub anchor ID
-# e.g., "## Step 4: Configure Each App" → "step-4-configure-each-app"
-_heading_to_anchor() {
-    local heading="$1"
-    echo "$heading" \
-        | sed 's/^#* *//' \
-        | tr '[:upper:]' '[:lower:]' \
-        | sed 's/[^a-z0-9 _-]//g' \
-        | sed 's/ /-/g'
-}
 
 # Extract all anchors (heading IDs) from a markdown file
 # Args: $1 = file path
@@ -22,11 +14,24 @@ _heading_to_anchor() {
 _get_file_anchors() {
     local file="$1"
     # Markdown headings
-    grep -E '^#{1,6} ' "$file" 2>/dev/null | while IFS= read -r line; do
-        _heading_to_anchor "$line"
-    done
+    # e.g., "## Step 4: Configure Each App" → "step-4-configure-each-app"
+    grep -E '^#{1,6} ' "$file" 2>/dev/null \
+        | tr '[:upper:]' '[:lower:]' \
+        | sed 's/^#* *//; s/[^a-z0-9 _-]//g; s/ /-/g'
     # HTML anchor tags: <a id="name"> or <a name="name">
     grep -oE '<a\s+(id|name)="[^"]+"' "$file" 2>/dev/null | sed 's/.*="//' | sed 's/"$//'
+}
+
+# Every link target on one line of markdown, one per line, without titles.
+# Text in `code` is not a link.
+_link_targets() {
+    local text
+    text=$(printf '%s\n' "$1" | sed 's/`[^`]*`//g')
+    {
+        printf '%s\n' "$text" | grep -oE '\]\([^)]*\)' | sed 's/^](//; s/)$//'
+        printf '%s\n' "$text" | sed -nE 's/^ {0,3}\[[^]^][^]]*\]:[[:space:]]*([^[:space:]]+).*/\1/p'
+        printf '%s\n' "$text" | grep -oE '(href|src)="[^"]*"' | sed -E 's/^[a-z]+="//; s/"$//'
+    } | sed -E "s/^<([^>]*)>.*/\\1/; s/[[:space:]]+[\"'(].*$//; s/%20/ /g"
 }
 
 check_doc_links() {
@@ -68,9 +73,15 @@ check_doc_links() {
             fi
             $in_code_block && continue
 
+            # Most lines hold no link: skip them before starting any process
+            case "$line" in
+                *']('*|*']:'*|*'href="'*|*'src="'*) ;;
+                *) continue ;;
+            esac
+
             # Extract link targets using grep -o and process each
             local targets
-            targets=$(echo "$line" | grep -o ']([^)]*)' 2>/dev/null | sed 's/^](//' | sed 's/)$//')
+            targets=$(_link_targets "$line")
             [[ -z "$targets" ]] && continue
 
             while IFS= read -r target; do
@@ -78,12 +89,7 @@ check_doc_links() {
 
                 # Skip external links
                 case "$target" in
-                    http://*|https://*|mailto:*) continue ;;
-                esac
-
-                # Skip image references
-                case "$target" in
-                    *.png|*.jpg|*.jpeg|*.gif|*.svg|*.ico|*.webp) continue ;;
+                    http://*|https://*|mailto:*|//*|data:*) continue ;;
                 esac
 
                 # Split target into file path and anchor
@@ -98,14 +104,6 @@ check_doc_links() {
                 # Skip empty targets
                 [[ -z "$target_file" && -z "$target_anchor" ]] && continue
 
-                # Only check .md file links (skip .sh, .yml, .env, etc.)
-                if [[ -n "$target_file" ]]; then
-                    case "$target_file" in
-                        *.md) ;; # Check these
-                        *) continue ;; # Skip non-markdown
-                    esac
-                fi
-
                 # Determine the full path to check
                 local check_file
                 if [[ -z "$target_file" ]]; then
@@ -116,20 +114,21 @@ check_doc_links() {
                     check_file="$file_dir/$target_file"
                     # Normalize: remove ./ segments and resolve ../
                     # Use Python for portable path normalization (available on macOS and Linux)
-                    check_file=$(python3 -c "import os.path; print(os.path.normpath('$check_file'))" 2>/dev/null || echo "$check_file")
+                    check_file=$(python3 -c "import os.path; import sys; print(os.path.normpath(sys.argv[1]))" "$check_file" 2>/dev/null || echo "$check_file")
                 fi
 
                 # Check if target file exists
                 if [[ -n "$target_file" ]]; then
-                    if [[ ! -f "$repo_root/$check_file" ]]; then
+                    if [[ -z "$(git -C "$repo_root" ls-files -- ":(literal)$check_file" | head -1)" ]]; then
                         echo "    ERROR: $md_file:$line_num — broken link to '$target_file' (file not found)"
                         ((errors++))
                         continue
                     fi
                 fi
 
-                # Check if anchor exists in target file
-                if [[ -n "$target_anchor" ]]; then
+                # Check if anchor exists in target file. Only markdown has headings:
+                # an anchor on anything else (#L10) is a line number.
+                if [[ -n "$target_anchor" && "$check_file" == *.md ]]; then
                     local anchors
                     anchors=$(_get_file_anchors "$repo_root/$check_file")
                     if ! echo "$anchors" | grep -qFx -- "$target_anchor"; then

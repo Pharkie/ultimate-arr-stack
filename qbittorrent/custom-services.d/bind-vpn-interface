@@ -1,4 +1,5 @@
 #!/usr/bin/with-contenv bash
+# shellcheck shell=bash
 # ---------------------------------------------------------------------------
 # Keep qBittorrent's BitTorrent traffic pinned to the VPN tunnel interface.
 #

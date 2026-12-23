@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Architecture checks on the RENDERED compose model, for tests/compose-validation.bats.
+"""Architecture checks on the RENDERED compose model, for tests/compose-validation.bats
+and tests/compose-rules.bats.
 
 ⚠️  This script was generated with LLM assistance and human-reviewed.
     Read and understand it before running. Do not execute scripts you
@@ -11,6 +12,9 @@ Usage:
     compose-architecture.py project-name --env-file ENV --expect FILE=NAME... FILE...
     compose-architecture.py network      --env-file ENV --subnet CIDR
                                          --ip-range CIDR --gateway IP FILE...
+    compose-architecture.py killswitch   --env-file ENV FILE...
+    compose-architecture.py ports        --env-file ENV --allow SERVICE:PORT/PROTO... FILE...
+    compose-architecture.py healthchecks --env-file ENV --without SERVICE... FILE...
 
 Each FILE is rendered on its own with
     docker compose -f FILE --env-file ENV --profile '*' config --format json
@@ -52,6 +56,18 @@ network: the network named NAME (default arr-stack) is defined, by at least
   dynamic ip_range and gateway; and every static ipv4_address on it lies in
   the subnet but outside the ip_range, where Docker never hands addresses
   out dynamically (CLAUDE.md, "Cross-Stack": gluetun's reserved 172.20.0.3).
+
+killswitch: gluetun's firewall is what stops traffic leaving outside the
+  tunnel. The gluetun service does not turn it off, and
+  FIREWALL_OUTBOUND_SUBNETS, the ranges it lets past the tunnel, names
+  private ranges only: 0.0.0.0/0 there is no killswitch at all.
+
+ports: the published host ports are exactly the allowed ones, so a new way
+  into the NAS is a line someone wrote down on purpose. An allowed port that
+  nothing publishes fails too, or the list would go stale.
+
+healthchecks: every service has a healthcheck that is not disabled, bar the
+  named ones; naming one that has a healthcheck, or does not exist, fails.
 """
 
 import argparse
@@ -259,6 +275,94 @@ def check_network(files, env_file, net_name, want):
     return failures
 
 
+def environment(svc):
+    env = svc.get("environment") or {}
+    if isinstance(env, list):
+        env = dict(e.partition("=")[::2] for e in env)
+    return env
+
+
+def check_killswitch(files, env_file):
+    failures = found = 0
+    for path in files:
+        svc = (render(path, env_file).get("services") or {}).get("gluetun")
+        if svc is None:
+            continue
+        found += 1
+        env = environment(svc)
+        bad = []
+        # The switch in v3.41, and the name it had before (settings/firewall.go).
+        # The image sets it to on, so there is no reason to mention either.
+        for key in ("FIREWALL_ENABLED_DISABLING_IT_SHOOTS_YOU_IN_YOUR_FOOT", "FIREWALL"):
+            switch = env.get(key)
+            if switch is not None and str(switch).strip().lower() != "on":
+                bad.append("%s is '%s', want on: anything else can turn the "
+                           "killswitch off" % (key, switch))
+        # FIREWALL_OUTBOUND_SUBNETS has had an older spelling, EXTRA_SUBNETS
+        for key in ("FIREWALL_OUTBOUND_SUBNETS", "EXTRA_SUBNETS"):
+            for item in filter(None, (i.strip() for i in str(env.get(key) or "").split(","))):
+                net = ipaddress.ip_network(item, strict=False)
+                if not net.is_private:
+                    bad.append("%s lets %s past the tunnel, and it is not a "
+                               "private range" % (key, item))
+        failures += len(bad)
+        for line in bad:
+            print("FAIL %s: gluetun: %s" % (label(path), line))
+        if not bad:
+            print("OK   %s: gluetun's killswitch is on" % label(path))
+    if not found:
+        failures += 1
+        print("FAIL no gluetun service found, so nothing was checked")
+    return failures
+
+
+def check_ports(files, env_file, allowed):
+    failures = 0
+    published = {}
+    for path in files:
+        for name, svc in sorted((render(path, env_file).get("services") or {}).items()):
+            for port in (svc or {}).get("ports") or []:
+                key = "%s:%s/%s" % (name, port.get("published") or "random",
+                                    port.get("protocol", "tcp"))
+                published[key] = label(path)
+    for key in sorted(set(published) - set(allowed)):
+        failures += 1
+        print("FAIL %s: publishes %s, which is not an allowed port" % (published[key], key))
+    for key in sorted(set(allowed) - set(published)):
+        failures += 1
+        print("FAIL allowed port %s is published by nothing" % key)
+    if not failures:
+        print("OK   %d published ports, all allowed" % len(published))
+    return failures
+
+
+def check_healthchecks(files, env_file, without):
+    failures = checked = 0
+    unused = set(without)
+    for path in files:
+        for name, svc in sorted((render(path, env_file).get("services") or {}).items()):
+            health = (svc or {}).get("healthcheck") or {}
+            has = bool(health.get("test")) and not health.get("disable") \
+                and health["test"][0] != "NONE"
+            checked += 1
+            if not has and name not in without:
+                failures += 1
+                print("FAIL %s: service '%s' has no healthcheck" % (label(path), name))
+            if not has:
+                unused.discard(name)
+    for name in sorted(unused):
+        failures += 1
+        print("FAIL '%s' is listed as having no healthcheck, but it has one or "
+              "does not exist" % name)
+    if not checked:
+        failures += 1
+        print("FAIL no service found, so nothing was checked")
+    if not failures:
+        print("OK   %d services, %d without a healthcheck by choice"
+              % (checked, len(without)))
+    return failures
+
+
 def parse_expect(values):
     expected = {}
     for item in values:
@@ -291,6 +395,20 @@ def main(argv):
     p.add_argument("--gateway", required=True)
     p.add_argument("files", nargs="+")
 
+    p = sub.add_parser("killswitch")
+    p.add_argument("--env-file", required=True)
+    p.add_argument("files", nargs="+")
+
+    p = sub.add_parser("ports")
+    p.add_argument("--env-file", required=True)
+    p.add_argument("--allow", action="append", default=[], metavar="SERVICE:PORT/PROTO")
+    p.add_argument("files", nargs="+")
+
+    p = sub.add_parser("healthchecks")
+    p.add_argument("--env-file", required=True)
+    p.add_argument("--without", action="append", default=[], metavar="SERVICE")
+    p.add_argument("files", nargs="+")
+
     args = parser.parse_args(argv)
     try:
         if args.check == "clients":
@@ -298,6 +416,12 @@ def main(argv):
         elif args.check == "project-name":
             failures = check_project_names(args.files, args.env_file,
                                            parse_expect(args.expect))
+        elif args.check == "killswitch":
+            failures = check_killswitch(args.files, args.env_file)
+        elif args.check == "ports":
+            failures = check_ports(args.files, args.env_file, args.allow)
+        elif args.check == "healthchecks":
+            failures = check_healthchecks(args.files, args.env_file, args.without)
         else:
             want = {"subnet": args.subnet, "ip_range": args.ip_range,
                     "gateway": args.gateway}

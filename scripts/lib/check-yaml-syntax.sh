@@ -32,7 +32,7 @@ check_yaml_syntax() {
     repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || repo_root="."
 
     local staged_compose
-    staged_compose=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null | grep -E '\.ya?ml$')
+    staged_compose=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null | grep -E '\.ya?ml$')
 
     if [[ -z "$staged_compose" ]]; then
         echo "    SKIP: No YAML files staged"
@@ -50,7 +50,8 @@ check_yaml_syntax() {
             if ! err=$("$py" -c '
 import sys, yaml
 try:
-    yaml.safe_load(open(sys.argv[1]))
+    # Syntax only: compose has tags of its own (!reset, !override)
+    list(yaml.compose_all(open(sys.argv[1]), Loader=yaml.SafeLoader))
 except yaml.YAMLError as e:
     sys.exit(str(e))
 ' "$repo_root/$file" 2>&1); then
