@@ -6,7 +6,7 @@ SSH credentials are in `.claude/config.local.md`. Read it before running any NAS
 
 ## Project Structure
 
-Docker media stack for Ugreen NAS. Edit NAS files (like `pihole/dnsmasq.d/02-local-dns.conf`) **on the NAS**, not locally.
+Docker media stack, tested on Debian 13 since 23 Dec 2026 (on UGOS before; UGOS is no longer tested, so keep its notes but don't claim it works). Edit NAS files (like `pihole/dnsmasq.d/02-local-dns.conf`) **on the NAS**, not locally.
 
 - **Local dev repo**: your clone of this repo
 - **NAS deploy path**: `/volume1/docker/arr-stack/`

@@ -8,6 +8,8 @@ A Docker Compose stack for automated media management. Request a show or movie, 
 
 Works on Ugreen, Synology, QNAP, or any Docker host.
 
+> **Tested on Debian 13 only, from 23 December 2026.** Until then this stack was built and run on a Ugreen NAS under UGOS. That NAS now runs Debian 13, so UGOS is no longer tested. Nothing in the stack needs UGOS, and the UGOS notes in the guides stay, so it should still work there. If something breaks on UGOS, [open an issue](https://github.com/Pharkie/ultimate-arr-stack/issues/new) with "UGOS" in the title, your UGOS version and the output of `docker compose version`. Fixes for UGOS are welcome as pull requests, but I can't test them.
+
 <br clear="right">
 
 ## Why "Ultimate"?

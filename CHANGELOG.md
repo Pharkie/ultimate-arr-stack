@@ -4,7 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **Tested on Debian 13 only, from 23 December 2026.** The NAS this stack was built on moved from UGOS to Debian 13, keeping its data and containers. Nothing in the stack needs UGOS, and the UGOS notes in the guides stay, so it should still work there, but it's no longer tested. To report a UGOS problem, open an issue with "UGOS" in the title (README). `docs/SETUP.md` says how to install Docker on Debian 13, which three `.env` settings differ there (`LAN_INTERFACE`, `PGID` and `RENDER_GROUP_ID`), and the folder permissions a move from UGOS needs. A fresh install on Debian 13 hasn't been tried yet.
+
 ### Fixed
+- **qBittorrent no longer sits for about 2 minutes at start after a reboot.** Docker starts every container at once at boot, so qBittorrent could start before gluetun's tunnel was up. The image's VueTorrent download then opened a connection with no timeout, which kept its pre-tunnel source address and waited out the kernel's SYN retries before the WebUI came up. qBittorrent now waits for the tunnel first, with short tries that each open a fresh connection, and starts anyway after about 2 minutes with no way out.
 - **`configure-apps.sh` no longer fails on a Seerr whose setup wizard hasn't run** (issue #98, from VsevolodGolovanov). Seerr writes its API key at first start, but the key acts as the admin account the wizard creates, so until then every settings call answers 403 and the script reported "could not read metadata providers". It now asks Seerr's public settings whether the wizard has finished, and if not, says so and tells you to re-run with `--only seerr` afterwards. `SEERR_CONTAINER` and `SEERR_PORT` point the section at a throwaway Seerr, as `BAZARR_CONTAINER` does for Bazarr.
 - **The Seerr setup steps follow its first-run wizard** (`docs/APP-CONFIG.md` 4.7, `docs/APP-CONFIG-QUICK.md` step 4): choose Jellyfin, sign in, libraries, Radarr and Sonarr, Finish Setup, then Jellyfin's External URL, which the wizard doesn't ask for.
 
