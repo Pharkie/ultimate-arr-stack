@@ -81,7 +81,7 @@ If this project helped you, give it a ⭐ to help others find it, or buy me a co
 
 ## LLM Generated, Human Reviewed
 
-This code was generated with [Claude Code](https://claude.ai/claude-code) (Anthropic), mostly on Claude Opus 4.6 and 4.7. Development was overseen by the human author with attention to reliability and security. Architectural decisions, configuration choices, and development sessions were closely planned, directed and verified by the human author throughout. The code and test results were reviewed and tested by the human author beyond the LLM. Still, the code has had limited manual review. I encourage you to make your own checks and use this code at your own risk.
+This code was generated with [Claude Code](https://claude.ai/claude-code) (Anthropic), mostly on Claude Opus 4.6 and 4.7. The whole repo was reviewed in December 2026 with Claude Opus 5.6, including fresh installs on a clean Debian 13 machine. Development was overseen by the human author with attention to reliability and security. Architectural decisions, configuration choices, and development sessions were closely planned, directed and verified by the human author throughout. The code and test results were reviewed and tested by the human author beyond the LLM. Still, the code has had limited manual review. I encourage you to make your own checks and use this code at your own risk.
 
 ## License
 

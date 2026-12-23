@@ -79,6 +79,47 @@ git checkout v1.7.23
 
 Keep reading this page on GitHub, because the copy on your NAS changes with each checkout. At v1.9.0, run `git checkout main` and carry on with the steps for v1.9.0 or later.
 
+### v1.22.2 → v1.23.0
+
+Many fixes, and no app changes version. Nearly every container restarts, so DNS and downloads drop for a minute or two.
+
+**1. Before you start the containers,** pull, and add one line to `.env`. It makes Docker refuse the flag that would delete half the stack:
+
+```bash
+cd /volume1/docker/arr-stack && git pull  # or your folder
+echo 'COMPOSE_IGNORE_ORPHANS=true' >> .env
+```
+
+If you use an OpenVPN provider and added `OPENVPN_USER` and `OPENVPN_PASSWORD` to the compose file yourself, take your lines out: they're built in now.
+
+**2. Start the whole file,** not one service, because gluetun is replaced:
+
+```bash
+docker compose -f docker-compose.arr-stack.yml up -d
+```
+
+**3. Re-run the app setup.** Look at what it would change first:
+
+```bash
+./scripts/configure-apps.sh --dry-run
+QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh
+```
+
+It keeps the qBittorrent settings you chose. If it tags FlareSolverr in Prowlarr, put the tag `flaresolverr` on each indexer behind Cloudflare too. Earlier versions also set qBittorrent to *require* encryption, which costs you peers: for more, choose **Allow encryption** under Tools → Options → BitTorrent.
+
+**4. Check your backup really runs.** The guide's old cron line never did, because cron doesn't know `$NAS_STACK_DIR`. Look at yours with `sudo crontab -l` and `crontab -l`, and if it has `$NAS_STACK_DIR` in it, use the new line from [BACKUP.md](BACKUP.md). A backup that can't finish now exits 1 and sends an alert, where some used to say OK.
+
+**Only if you use the Cloudflare tunnel:**
+
+1. Until now every visitor from the internet looked to Jellyfin like a device in your home. Add this under `entryPoints:` → `web:` in your own `traefik/traefik.yml`, then run `docker restart traefik`:
+   ```yaml
+       forwardedHeaders:
+         trustedIPs:
+           - "172.20.0.12/32"
+   ```
+2. In Jellyfin, Dashboard → Networking → **Known proxies:** `172.20.0.2, 172.20.0.12` → Save, then restart Jellyfin.
+3. Run `docker compose -f docker-compose.cloudflared.yml up -d`. Once it's healthy, delete `cloudflared/cert.pem`: it can change your domain's DNS, and the tunnel doesn't need it. See [REMOTE-ACCESS.md](REMOTE-ACCESS.md).
+
 ### v1.22.1 → v1.22.2
 
 Pull, then recreate Prowlarr and qBittorrent (never `--remove-orphans`). Nothing to change by hand. configarr picks up 1.43.1 the next time you run it.

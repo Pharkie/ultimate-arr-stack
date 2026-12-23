@@ -2,6 +2,53 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.23.0] - 2026-12-23
+
+A full review of the repo, and the first time a new install was tested from start to finish: on a clean Debian 13 machine, following the guide. It found seven faults that each stopped a new install, or broke a restore or requests, and they're fixed. Every pull request now tries a fresh install, so they stay fixed.
+
+### Fixed: installing
+- **OpenVPN providers work from `.env` alone.** `OPENVPN_USER` and `OPENVPN_PASSWORD` were in `.env.example` but never reached gluetun, so Private Internet Access and every other OpenVPN provider stopped at "user is empty". `WIREGUARD_PRESHARED_KEY` (AirVPN, Windscribe) is passed too.
+- **The setup guide no longer strands a first install.** It creates its own folders, sets `NAS_IP`, your user and your group before the first start (basic users were told to skip `NAS_IP`, and nothing behind the VPN started), and checks for `/dev/dri` and `/dev/net/tun`. Synology and QNAP have their own steps. I haven't tested either.
+- **`configure-apps.sh` gives Usenet its 30-minute head start.** It said "already configured" without setting it. A delay you chose is left alone.
+- **FlareSolverr is used.** The script added it to Prowlarr with no tag, and Prowlarr ignores one without. Put the tag `flaresolverr` on each indexer behind Cloudflare.
+- **qBittorrent's temporary password is no longer saved in the other apps**, which cut them off at its next restart. The script now tests the download clients already there. If you changed the password, run it with `QBIT_PASSWORD='yourpassword'` and it updates all three apps.
+- **The Seerr steps mention Default Server.** Without it Seerr approves a request and sends it nowhere.
+- **`check-network.sh` finds address clashes.** It names any Docker network using this stack's addresses and says how to free them.
+
+### Fixed: backup and restore
+- **The restore guide works on a new NAS.** Following it left Prowlarr with a corrupt database, and Seerr unable to write to its own files if root had made the backup.
+- **A backup that isn't complete says so.** If the script can't reach Docker, finds no volumes or can't put the archive on your drive, it sends an alert and exits 1. Some of these looked like success. Old backups go only once a complete new one is in place.
+- **Every app's database is copied safely while it runs.** Prowlarr, Bazarr, Seerr, Uptime Kuma and others were copied as plain files, which can give a broken copy.
+- **The cron lines in the guides run.** They used `$NAS_STACK_DIR`, which cron doesn't know.
+
+### Fixed: running
+- **Apps are asked to stop instead of being killed.** Root in the LinuxServer and Pi-hole containers wasn't allowed to signal the app, so every stop was a hard kill. The same gap could leave gluetun stuck when it restarted a failed OpenVPN tunnel.
+- **qBittorrent's wait for the VPN uses only the VPN.** If the VPN was slow after a reboot, the wait could succeed for a moment before gluetun raised its firewall. That made one HTTPS request to ghcr.io from your home address, with no torrent traffic, and then stalled qBittorrent's start for up to 2 minutes.
+- **The Cloudflare tunnel's health check checks the tunnel.** It used to pass with no connection at all.
+- **`queue-cleanup.sh` leaves good downloads alone when the NAS is at fault**, such as a full disk or a missing folder, and names them in its notice. Blocked imports get 24 hours first.
+- **`fix-sonarr-folders.sh --apply` renames.** It changed nothing before, and it worked out some names wrongly. They now come from Sonarr. `fix-radarr-paths.sh` no longer matches a film in another alphabet to a different one from the same year.
+- **The daily and weekly checks say when Sonarr or Radarr couldn't be read**, instead of reporting nothing wrong.
+- **Two audiobooks with the same disc folder and file name both appear on the TV.**
+
+### Changed
+- **Re-running `configure-apps.sh` keeps your qBittorrent settings.** It used to reset limits, seeding and encryption every time. It now insists only on the VPN binding and the blocked file types. It also runs from any folder and without Bazarr or Pi-hole, and no longer prints API keys.
+- **The backup includes Pi-hole, Beszel, Tailscale and the config files git doesn't hold.** The archive holds passwords and keys, and only the user who made it can read it. `arr-backup.sh --test` sends a test alert.
+- **`COMPOSE_IGNORE_ORPHANS=true` is in `.env.example`.** Docker kept suggesting `--remove-orphans`, which would delete the other compose files' containers. With this set it stops, and `up` refuses the flag.
+- **Traefik's example config passes on who is really visiting through the tunnel**, so Jellyfin can stop treating internet visitors as devices at home. It also logs to `docker logs traefik`.
+- **Jellyfin no longer publishes port 1900.** It has no built-in DLNA server any more, and the port stopped the stack starting on some NASes.
+- **`DUC_SCAN_PATH`** sets the folder duc measures. The default is still `/volume1`.
+- **`restart-stack.sh` restarts only what you have set up.**
+- **`UPGRADING.md` covers old versions**: what to do when you're several behind, and notes for v1.7.23 and v1.9.0. Before v1.9.0, a folder not called `arr-stack` needs its volumes copied, or every app starts blank. The guide used to say otherwise.
+
+### Added
+- **Every pull request tries a fresh install.** CI starts the stack from `.env.example` with nothing set up, runs `configure-apps.sh` twice, and fails if a step fails or the second run changes anything. Run against the scripts from before their fixes, it caught issues #98 and #99.
+- **Tests for what the stack exposes**: gluetun's killswitch stays on, only the listed ports are published, and every service has a healthcheck.
+
+### Contributors
+- **The commit hook runs the checks of the folder you commit in**, and checks commits that only rename or delete files. Its secret check catches Cloudflare tokens (it never could), quoted and YAML values, WireGuard `.conf` files and short passwords. If you use the hook, run `./setup-hooks.sh` once.
+- **The nightly image scan fails when an image couldn't be scanned**, and the devcontainer no longer starts Claude Code with permission prompts off.
+- **Removed** the out-of-date AI instructions and finished plans in `.claude/`, and the separate off-VPN migration page (now in `UPGRADING.md`).
+
 ## [1.22.2] - 2026-12-23
 
 qBittorrent's VueTorrent add-on is pinned like an image, and the weekly update check now covers it. Prowlarr 3.2.1 and configarr 1.43.1.
