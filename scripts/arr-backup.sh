@@ -850,6 +850,7 @@ if [ "$CREATE_TAR" = true ]; then
   fi
 
   STEP="moving the archive to its destination"
+  MISSED=$FAILED  # what the archive itself is missing
   if [ -n "$FINAL_DEST" ] && [ "$FINAL_DEST" != "$STAGING_ROOT" ]; then
     deliver || true
   fi
@@ -859,6 +860,11 @@ if [ "$CREATE_TAR" = true ]; then
     STEP="deleting old backups"
     rotate "$(dirname "$TARBALL")" "$(basename "$TARBALL")"
     [ "$(dirname "$TARBALL")" = "$STAGING_ROOT" ] || rotate "$STAGING_ROOT" ""
+  elif [ "$MISSED" -eq 0 ]; then
+    # Complete, but not delivered. While a drive stays full or unplugged each
+    # night's archive waits in staging, which is often RAM: keep a week of them.
+    STEP="deleting old backups from $STAGING_ROOT"
+    rotate "$STAGING_ROOT" "$(basename "$TARBALL")"
   fi
 
   LOCAL_COPY="backup.tar.gz"

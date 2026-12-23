@@ -78,7 +78,7 @@ The cron entry pushes only when the script exits 0, and logs the output when it
 does not:
 
 ```cron
-*/5 * * * * /path/to/arr-stack/scripts/check-vpn.sh > /tmp/check-vpn.last 2>&1 && curl -fsS -m 10 "http://localhost:3001/api/push/YOUR_TOKEN?status=up&msg=OK" > /dev/null || { echo "--- $(date) ---"; cat /tmp/check-vpn.last; } >> /path/to/arr-stack/logs/check-vpn.log
+*/5 * * * * /volume1/docker/arr-stack/scripts/check-vpn.sh > /tmp/check-vpn.last 2>&1 && curl -fsS -m 10 "http://localhost:3001/api/push/YOUR_TOKEN?status=up&msg=OK" > /dev/null || { echo "--- $(date) ---"; cat /tmp/check-vpn.last; } >> /volume1/docker/arr-stack/logs/check-vpn.log
 ```
 
 The monitor interval is 600s against a 300s cron, so one slow or missed run does

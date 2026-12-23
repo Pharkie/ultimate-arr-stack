@@ -693,6 +693,20 @@ stub() { printf '#!/bin/bash\n%s\n' "$2" > "$STUB_BIN/$1"; chmod +x "$STUB_BIN/$
     [ -f "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-$STAMP.tar.gz" ]
 }
 
+@test "archives waiting in staging are kept a week, longer if tonight's is incomplete" {
+    touch -t 202001010000 "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-20200101.tar.gz"
+    export FAIL_VOLUMES="sabnzbd-config"
+    run_backup --tar "$BATS_TEST_TMPDIR/unplugged"
+    [ "$status" -eq 1 ]
+    [ -e "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-20200101.tar.gz" ]
+
+    export FAIL_VOLUMES=""
+    run_backup --tar "$BATS_TEST_TMPDIR/unplugged"
+    [ "$status" -eq 1 ]
+    [ ! -e "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-20200101.tar.gz" ]
+    [ -f "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-$STAMP.tar.gz" ]
+}
+
 @test "old archives stay when the new one is incomplete or cannot be made" {
     touch -t 202001010000 "$DEST/arr-stack-backup-20200101.tar.gz"
     export FAIL_VOLUMES="sabnzbd-config"
