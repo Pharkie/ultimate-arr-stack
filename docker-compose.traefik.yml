@@ -33,6 +33,10 @@ services:
       traefik-lan:
         ipv4_address: ${TRAEFIK_LAN_IP}
         mac_address: ${TRAEFIK_LAN_MAC}
+    ports:
+      # Answers only if you set `api: insecure: true` in traefik/traefik.yml,
+      # which opens the dashboard without a password. As shipped, use traefik.lan.
+      - "9090:8080"
     environment:
       - TZ=${TZ}
     volumes:
