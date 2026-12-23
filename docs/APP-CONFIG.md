@@ -327,25 +327,30 @@ Manages torrent/Usenet indexers and syncs them to Sonarr/Radarr.
 
 Lets users browse and request movies/TV shows.
 
-1. **Access:** `http://NAS_IP:5055`
-2. **Sign in with Jellyfin:**
-   - Jellyfin URL: `http://jellyfin:8096`
-   - Enter Jellyfin credentials
-3. **Set Jellyfin External URL:** Settings → Jellyfin → **External URL:** `http://jellyfin.lan` (or `http://NAS_IP:8096`) — makes "Play on Jellyfin" links work in your browser
-4. **Configure Services:**
-   - Settings → Services → Add Radarr:
+Open `http://NAS_IP:5055`. A first-run wizard walks you through four steps:
+
+1. **Choose Server Type:** click **Configure Jellyfin**.
+2. **Sign In:**
+   - **Jellyfin URL:** `jellyfin` (Jellyfin's Docker DNS name on the bridge), **Port:** `8096`, **Use SSL:** off, **URL Base:** empty
+   - **Email Address:** any address for your Seerr account
+   - Your Jellyfin admin username and password → **Sign In**. That account becomes Seerr's admin.
+3. **Configure Media Server:** click **Sync Libraries**, toggle **Movies** and **TV** on, click **Start Scan** (it carries on in the background), then **Continue**. Continue stays greyed out until a library is on.
+4. **Configure Services:** add both, then **Finish Setup**.
+   - **Add Radarr:**
      - **Hostname:** `radarr` (Radarr is on the bridge with its own Docker DNS name)
      - **Port:** `7878`
      - **Quality Profile:** the one you want requests to use. If you ran [Configarr](UTILITIES.md#configarr-setup), its `UHD Bluray + WEB` (4K, falling back to 1080p) is one option. Avoid the built-in `Ultra-HD`: it is 4K-only, so a title with no 4K release never downloads
      - **External URL:** `http://radarr.lan` (or `http://NAS_IP:7878`) — makes "Open in Radarr" links work in your browser
-   - Settings → Services → Add Sonarr:
+   - **Add Sonarr:**
      - **Hostname:** `sonarr`
      - **Port:** `8989`
      - **Quality Profile:** your choice again (Configarr's is `WEB-2160p`; the built-in `Ultra-HD` is 4K-only here too)
      - **External URL:** `http://sonarr.lan` (or `http://NAS_IP:8989`)
-5. **Enable Jellyfin Libraries:** Settings → Jellyfin → toggle **Movies** and **TV** on → Save
-6. **Sync Libraries:** On the same page, click **Sync Libraries** then **Start Scan**
-7. **Take series metadata from TVDB:** Settings → Metadata → set both **TV Series** and **Anime** to **TheTVDB** → Save. `configure-apps.sh` does this for you (`--only seerr` to run just that step).
+
+After the wizard:
+
+5. **Set Jellyfin External URL:** Settings → Jellyfin → **External URL:** `http://jellyfin.lan` (or `http://NAS_IP:8096`) → Save. The wizard doesn't ask for it, and it makes "Play on Jellyfin" links work in your browser.
+6. **Take series metadata from TVDB:** Settings → Metadata → set both **TV Series** and **Anime** to **TheTVDB** → Save. `configure-apps.sh` does this for you once the wizard is finished (`--only seerr` to run just that step).
 
 > **Why libraries matter:** Without this, Seerr doesn't know what's already in your Jellyfin library. Movies and shows will stay stuck at "Requested" even after they're downloaded and playable.
 
