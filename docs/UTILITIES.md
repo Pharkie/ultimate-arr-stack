@@ -8,6 +8,8 @@ Deploy additional utilities for monitoring and NAS optimization:
 docker compose -f docker-compose.utilities.yml up -d
 ```
 
+> **beszel-agent keeps restarting?** That's normal until you give it a key: see [Beszel Setup](#beszel-setup).
+
 | Service | Description | Access |
 |---------|-------------|--------|
 | **deunhealth** | Auto-restarts services when VPN recovers | Internal |

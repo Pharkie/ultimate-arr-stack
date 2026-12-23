@@ -52,3 +52,29 @@ setup() {
         fail ".env.example contains what looks like a real password"
     fi
 }
+
+@test "every VPN variable in .env.example reaches gluetun" {
+    # .env.example and the setup guide say filling in .env is enough. OPENVPN_USER
+    # and OPENVPN_PASSWORD were in the one and not passed by the other, so no
+    # OpenVPN provider could work. Each variable gets a value of its own, which
+    # must turn up in the rendered service, whatever name gluetun has for it.
+    docker compose version &>/dev/null || skip "docker compose CLI not available"
+    local env_file="$BATS_TEST_TMPDIR/vpn.env" vars v missing="" rendered
+
+    # Commented-out ones too. VPN_CHECK_PUSH_URL belongs to scripts/check-vpn.sh.
+    vars=$(grep -oE '^(# ?)?(VPN|OPENVPN|WIREGUARD)_[A-Z0-9_]*=' "$REPO_ROOT/.env.example" \
+        | tr -d '#= ' | grep -vx VPN_CHECK_PUSH_URL | sort -u)
+    for v in VPN_TYPE OPENVPN_USER OPENVPN_PASSWORD WIREGUARD_PRESHARED_KEY; do
+        grep -qx "$v" <<< "$vars" || fail "$v not found in .env.example, so nothing was checked for it"
+    done
+
+    cp "$TEST_DIR/fixtures/.env.test" "$env_file"
+    for v in $vars; do echo "$v=EXAMPLE-$v-VALUE" >> "$env_file"; done
+    rendered=$(docker compose -f "$REPO_ROOT/docker-compose.arr-stack.yml" \
+        --env-file "$env_file" config --format json \
+        | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["services"]["gluetun"]["environment"].values()))')
+    for v in $vars; do
+        grep -qx "EXAMPLE-$v-VALUE" <<< "$rendered" || missing+=" $v"
+    done
+    [[ -z "$missing" ]] || fail "in .env.example but never passed to gluetun:$missing"
+}

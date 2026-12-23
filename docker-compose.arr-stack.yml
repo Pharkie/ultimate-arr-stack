@@ -95,6 +95,7 @@ x-security: &default-security
 
 # LinuxServer.io images use s6-overlay which needs CHOWN/SETUID/SETGID/DAC_OVERRIDE
 # to switch users during init. Extend default-security with these caps.
+# KILL: s6 (root) must signal the app (PUID), or every stop is a hard kill.
 x-security-lsio: &lsio-security
   security_opt:
     - no-new-privileges:true
@@ -105,6 +106,7 @@ x-security-lsio: &lsio-security
     - SETUID
     - SETGID
     - DAC_OVERRIDE
+    - KILL
 
 #########################
 # Services              #
@@ -155,6 +157,9 @@ services:
       #                  SETGID is deliberately NOT here: gluetun writes no
       #                  `group` directive, and the tunnel completes without it.
       - SETUID
+      #   KILL         - gluetun (root) must stop OpenVPN (nonrootuser) to rebuild a
+      #                  dead tunnel; refused, it waits for it forever.
+      - KILL
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -165,6 +170,10 @@ services:
       - VPN_TYPE=${VPN_TYPE}
       - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
       - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
+      # Empty is the image's own default for these three
+      - WIREGUARD_PRESHARED_KEY=${WIREGUARD_PRESHARED_KEY:-}
+      - OPENVPN_USER=${OPENVPN_USER:-}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD:-}
       - SERVER_COUNTRIES=${VPN_COUNTRIES:-}
       - SERVER_REGIONS=${VPN_REGIONS:-}  # empty unless your provider needs it (PIA): see .env.example
       - TZ=${TZ}
@@ -424,7 +433,6 @@ services:
     ports:
       - "8096:8096"     # Web UI
       - "7359:7359/udp" # Client discovery (auto-detect on LAN)
-      - "1900:1900/udp" # DLNA
     environment:
       - TZ=${TZ}
     # Hardware transcoding (Intel Quick Sync) - remove these 4 lines if no Intel GPU
@@ -523,6 +531,7 @@ services:
       - SETGID          # Drop privileges after startup
       - SETFCAP         # Apply capabilities to FTL binary
       - DAC_OVERRIDE    # Access config files during startup
+      - KILL            # Root stop script must signal FTL (pihole user), or every stop is a hard kill
     restart: always
     logging: *default-logging
     healthcheck:
