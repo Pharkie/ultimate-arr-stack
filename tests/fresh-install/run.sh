@@ -6,6 +6,7 @@
 #   - every container becomes healthy
 #   - the first run configures something and has no failures
 #   - the second run configures nothing and has no failures
+#   - a films folder Radarr can't write to is reported
 #   - after the restore every container is healthy again, Pi-hole knows a .lan
 #     name, and a third run finds nothing to configure
 #
@@ -141,6 +142,18 @@ configure 1
 [[ "$SUMMARY" != "Summary: 0 configured,"* ]] || { echo "FAILED: run 1 configured nothing on an empty install"; exit 1; }
 configure 2
 [[ "$SUMMARY" == "Summary: 0 configured,"* ]] || { echo "FAILED: run 2 should have nothing left to do. $SUMMARY"; exit 1; }
+
+# Radarr's own API calls a folder it can't open accessible, so ask for proof
+# that configure-apps.sh notices.
+echo ""
+echo "=== a films folder Radarr can't write to ==="
+docker run --rm -v "$WORK/data/media:/media" alpine:3.20 chmod 000 /media/movies
+if ./scripts/configure-apps.sh > locked.log 2>&1 || ! grep "Radarr can't write to /data/media/movies" locked.log; then
+    cat locked.log
+    echo "FAILED: configure-apps.sh did not report the locked folder"
+    exit 1
+fi
+docker run --rm -v "$WORK/data/media:/media" alpine:3.20 chmod 755 /media/movies
 
 echo ""
 echo "=== back up ==="

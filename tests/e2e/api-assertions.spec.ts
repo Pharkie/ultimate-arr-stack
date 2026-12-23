@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { url, requireStackReachable, dockerExec, assertDownloadClientsHealthy, readSeerrApiKey } from './helpers';
+import { url, requireStackReachable, docker, dockerExec, assertDownloadClientsHealthy, readSeerrApiKey } from './helpers';
 
 // Split out of the former stack.spec.ts on 2026-08-16, alongside
 // ui-screenshots.spec.ts.
@@ -49,6 +49,15 @@ test.describe('API assertions', () => {
       ]),
     );
   });
+
+  // `accessible` above only means the folder exists: Radarr said it of one it
+  // could not open. Asked as the app's own user, because root can open it.
+  for (const [app, folder] of [['radarr', '/data/media/movies'], ['sonarr', '/data/media/tv']]) {
+    test(`${app} can write to ${folder}`, () => {
+      requireStackReachable(test.skip);
+      docker(['exec', '-u', 'abc', app, 'sh', '-c', '[ -r "$1" ] && [ -w "$1" ] && [ -x "$1" ]', 'sh', folder]);
+    });
+  }
 
   test('Radarr — has movies', async ({ request }) => {
     const apiKey = process.env.RADARR_API_KEY;

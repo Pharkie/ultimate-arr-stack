@@ -372,6 +372,23 @@ docker exec radarr curl -s -X POST "http://localhost:7878/api/v3/command" \
 
 **Prevention:** No SABnzbd setting fully prevents this. Monitor disk usage (Beszel/duc) and investigate if a movie stays at "Downloading 100%" for more than 30 minutes.
 
+## Sonarr or Radarr: Can't Write to Its Media Folder
+
+**Symptom:** New films or shows are requested and never download. `configure-apps.sh` says `Radarr can't write to /data/media/movies`, and Radarr's log says `Access to the path '/data/media/movies' is denied`. Jellyfin plays what is already there, and Radarr's own health page shows nothing wrong.
+
+**Cause:** The folder's owner or permissions shut out `PUID`, the user the apps run as. It happens after moving a NAS from UGOS to Debian: UGOS had its own access rules and could leave a folder with no permissions at all (`d---------`).
+
+**Fix:** With your own `PUID:PGID` and `MEDIA_ROOT` from `.env`:
+
+```bash
+sudo chown -R 1000:1000 /volume1/data/media /volume1/data/torrents /volume1/data/usenet
+sudo chmod -R u+rwX /volume1/data/media /volume1/data/torrents /volume1/data/usenet
+```
+
+Then search again for what was requested meanwhile: in Radarr, Wanted → Missing → **Search All**. The same in Sonarr.
+
+---
+
 ## dnscrypt-proxy: `permission denied` on Its Config (PGID Group Missing)
 
 **Symptom:** On a new install, dnscrypt-proxy won't start. Its log shows `[FATAL] open /config/dnscrypt-proxy.toml: permission denied`, even though the repo's files belong to your user.
