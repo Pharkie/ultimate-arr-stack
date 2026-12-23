@@ -22,12 +22,15 @@ set -euo pipefail
 #   ./scripts/check-playback-formats.sh --test          # post a test notice, whatever it finds
 #
 # Cron (weekly, Sunday 09:00):
-#   0 9 * * 0 $NAS_STACK_DIR/scripts/check-playback-formats.sh --post --apply >> $NAS_STACK_DIR/logs/check-playback-formats.log 2>&1
+#   0 9 * * 0 /volume1/docker/arr-stack/scripts/check-playback-formats.sh --post --apply >> /volume1/docker/arr-stack/logs/check-playback-formats.log 2>&1
+#   (cron needs the full path: change /volume1/docker/arr-stack to yours)
 #
 # Prerequisites:
 #   - Sonarr and/or Radarr running, with their ports published on localhost
 #   - python3 and curl available
 #   - HA_WEBHOOK_URL in .env (see docs/HOME-ASSISTANT.md) for --post
+#
+# Exit status: 1 when Sonarr or Radarr could not be read. The notice says so.
 #
 # What it reports, from each file's mediainfo:
 #   - Dolby Vision Profile 5 (VideoDynamicRangeType "DV": Dolby Vision with
@@ -137,7 +140,8 @@ NOTICE_FILE=$(mktemp)
 trap 'rm -f "$NOTICE_FILE"' EXIT
 
 # --- Main check (python3 for JSON processing) ---
-python3 - "$VERBOSE" "$TEST" "$APPLY" "$SONARR_KEY" "$RADARR_KEY" "$NOTICE_FILE" "$NAS_STACK_DIR" << 'PYEOF'
+PY_STATUS=0
+python3 - "$VERBOSE" "$TEST" "$APPLY" "$SONARR_KEY" "$RADARR_KEY" "$NOTICE_FILE" "$NAS_STACK_DIR" << 'PYEOF' || PY_STATUS=$?
 import json, subprocess, sys
 
 VERBOSE = sys.argv[1] == "true"
@@ -204,6 +208,7 @@ def problems(media):
 
 findings = []        # {app, title, what, problems, scene}
 searches_queued = []
+unread = []           # apps that could not be read
 
 # --------------------------------------------------------------- Sonarr ---
 if SONARR_KEY:
@@ -211,6 +216,7 @@ if SONARR_KEY:
     series_all = api_get(SONARR, "/api/v3/series")
     if series_all is None:
         print("  ✗ Failed to fetch Sonarr's series; TV not checked")
+        unread.append("Sonarr")
         series_all = []
     files_judged = no_media = 0
     for s in sorted(series_all, key=lambda s: s.get("sortTitle") or s.get("title") or ""):
@@ -219,6 +225,8 @@ if SONARR_KEY:
         files = api_get(SONARR, f"/api/v3/episodefile?seriesId={s['id']}")
         if files is None:
             print(f"  ✗ Failed to fetch {s.get('title', '?')}'s files")
+            if "Sonarr" not in unread:
+                unread.append("Sonarr")
             continue
         bad = []
         for f in files:
@@ -262,6 +270,7 @@ if RADARR_KEY:
     movies = api_get(RADARR, "/api/v3/movie", timeout=120)
     if movies is None:
         print("  ✗ Failed to fetch Radarr's movies; films not checked")
+        unread.append("Radarr")
         movies = []
     files_judged = no_media = 0
     radarr_before = len(findings)
@@ -333,10 +342,22 @@ elif findings:
 else:
     notice = None
 
+if unread:
+    text = f"{' and '.join(unread)} could not be read, so this check is incomplete."
+    print(f"NOT CHECKED: {', '.join(unread)}")
+    if notice is None:
+        notice = {"title": "Playback-format check: incomplete", "message": text + " Check that it is running.",
+                  "level": "info", "tag": "playback-formats"}
+    else:
+        notice["message"] += "\n" + text
+
 if notice is not None:
     with open(NOTICE_FILE, "w") as fh:
         json.dump(notice, fh, ensure_ascii=False)
+sys.exit(3 if unread else 0)
 PYEOF
+# 3 means an app could not be read, so part of the check did not happen
+if [[ "$PY_STATUS" -ne 0 && "$PY_STATUS" -ne 3 ]]; then exit 1; fi
 
 # --- Home Assistant notice ---
 if [[ ! -s "$NOTICE_FILE" ]]; then
@@ -365,3 +386,5 @@ if [[ -f "$LOG_FILE" ]]; then
     tail -n "$MAX_LOG_LINES" "$LOG_FILE" > "$TMPLOG" && mv "$TMPLOG" "$LOG_FILE"
   fi
 fi
+
+if [[ "$PY_STATUS" -ne 0 ]]; then exit 1; fi

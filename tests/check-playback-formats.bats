@@ -253,3 +253,12 @@ PY
     assert_output --partial "--post needs HA_WEBHOOK_URL"
     [ ! -s "$CURL_LOG" ]
 }
+
+@test "an app that can't be read: exit 1 and a notice, not a clean result" {
+    export HA_WEBHOOK_URL="http://ha.test/api/webhook/test"
+    rm "$FIX/sonarr-series.json" "$FIX/radarr-movies.json"
+    run "$STACK/scripts/check-playback-formats.sh" --post
+    [ "$status" -eq 1 ]
+    assert_output --partial "NOT CHECKED: Sonarr, Radarr"
+    grep -q 'incomplete' "$HA_NOTICE"
+}

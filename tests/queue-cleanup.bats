@@ -150,3 +150,63 @@ PY
     [ "$(notice level)" = info ]
     [ "$(notice title)" = "Queue Cleanup" ]
 }
+
+# --- Faults on this NAS, and the grace period ---
+
+# Replace Sonarr's queue with one blocked import per argument, ids from 1:
+# "HOURS|MESSAGE", added HOURS ago. Radarr's queue is emptied.
+blocked_queue() {
+    printf '{"totalRecords": 0, "records": []}\n' > "$RADARR_QUEUE"
+    python3 - "$SONARR_QUEUE" "$@" <<'PY'
+import json, sys
+from datetime import datetime, timedelta, timezone
+recs = []
+for i, a in enumerate(sys.argv[2:], 1):
+    hours, msg = a.split("|", 1)
+    added = datetime.now(timezone.utc) - timedelta(hours=float(hours))
+    recs.append({"id": i, "seriesId": i, "status": "completed", "trackedDownloadStatus": "warning",
+                 "trackedDownloadState": "importBlocked", "size": 100, "sizeleft": 0,
+                 "title": f"Example.S01E0{i}", "added": added.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "statusMessages": [{"title": f"Example.S01E0{i}", "messages": [msg]}]})
+json.dump({"totalRecords": len(recs), "records": recs}, open(sys.argv[1], "w"))
+PY
+}
+
+@test "a download this NAS could not import is never removed, and the notice says why" {
+    export HA_WEBHOOK_URL="http://ha.test/api/webhook/test"
+    # The wording is Sonarr's and Radarr's own
+    blocked_queue "200|Not enough free space" \
+        "200|Failed to import episode, Root folder missing." \
+        "200|Failed to import movie due to permission issues." \
+        "200|Failed to import episode" \
+        "200|[/data/x] is not a valid local path. You may need a Remote Path Mapping."
+    run "$STACK/scripts/queue-cleanup.sh" --apply
+    assert_success
+    run grep -E '^DELETE|/command' "$CURL_LOG"
+    assert_failure
+    [ "$(notice level)" = warning ]
+    run notice message
+    assert_output --partial "5 finished downloads could not be imported because of the NAS"
+    assert_output --partial "Example.S01E01 (Not enough free space)"
+}
+
+@test "a blocked import gets 24 hours before it is removed" {
+    blocked_queue "2|Not an upgrade for existing episode file(s)." "30|Not an upgrade for existing episode file(s)."
+    run "$STACK/scripts/queue-cleanup.sh" --apply
+    assert_success
+    run grep '^DELETE' "$CURL_LOG"
+    assert_output --partial "/queue/2?"
+    refute_output --partial "/queue/1?"
+}
+
+@test "a queue that can't be read is a warning and exit 1, and the other app is still cleaned" {
+    export HA_WEBHOOK_URL="http://ha.test/api/webhook/test"
+    printf '<html>starting up</html>\n' > "$RADARR_QUEUE"
+    run "$STACK/scripts/queue-cleanup.sh" --apply
+    [ "$status" -eq 1 ]
+    assert_output --partial "NOT CHECKED: Radarr"
+    grep -q '^DELETE http://localhost:8989/api/v3/queue/3?' "$CURL_LOG"
+    [ "$(notice level)" = warning ]
+    run notice message
+    assert_output --partial "could not read the queue in Radarr"
+}
