@@ -89,6 +89,8 @@ cleanup() {
         echo "=== last log lines ==="
         compose logs --no-color --tail 25
     fi
+    # compose needs an .env, and a restore that failed may not have put it back.
+    [[ -f .env ]] || cp before/.env .env
     # Everything named here was created by this run: the check above made sure.
     compose down --volumes --timeout 10 >/dev/null 2>&1 || echo "WARNING: could not remove the test stack"
     docker run --rm -v "$WORK:/work" alpine:3.20 find /work -mindepth 1 -delete
@@ -162,7 +164,7 @@ section = open("docs/RESTORE.md").read().split("\n" + heading + "\n", 1)[1]
 section = re.split(r"(?m)^##+ ", section)[0]
 block = re.findall(r"```bash\n(.*?)```", section, re.S)[int(n) - 1]
 block = re.sub(r"(?m)^docker compose .*\n", "", block)
-print(block.replace("/volume1/docker/arr-stack", work).replace("/tmp/", work + "/backup/"))
+print(block.replace("/tmp/", work + "/backup/").replace("/volume1/docker/arr-stack", work))
 EOF
 }
 guide "### 4. Put Your Settings Files Back" 1 > restore-files.sh
