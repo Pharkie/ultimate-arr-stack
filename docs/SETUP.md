@@ -25,7 +25,7 @@ Decide how you'll access your media stack:
 
 | Setup | How you access | What to configure | Good for |
 |-------|----------------|-------------------|----------|
-| **Core** | `192.168.1.50:8096` | Just `.env` + VPN credentials | Testing, single user |
+| **Core** | `192.168.1.50:8096` | Just `.env`: paths, NAS IP, VPN credentials | Testing, single user |
 | **+ local DNS** | `jellyfin.lan` | Configure Pi-hole + add Traefik | Home/family use |
 | **+ remote access** | URLs work from outside your home | Add Cloudflare Tunnel and/or Tailscale | Watch/manage from anywhere |
 
@@ -41,7 +41,7 @@ Decide how you'll access your media stack:
 - Storage for media files
 
 ### Software & Services
-- **Docker** - On Debian 13 (the tested setup) install Docker Engine and the Compose plugin from [Docker's own apt repository](https://docs.docker.com/engine/install/debian/). Preinstalled on UGOS (no longer tested); one-click install from app store on Synology/QNAP
+- **Docker** - On Debian 13 (the tested setup) install Docker Engine and the Compose plugin from [Docker's own apt repository](https://docs.docker.com/engine/install/debian/). Preinstalled on UGOS (no longer tested). On Synology install **Container Manager** from Package Center, on QNAP **Container Station** from App Center
   <details>
   <summary><strong>New to Docker?</strong></summary>
 
@@ -52,6 +52,7 @@ Decide how you'll access your media stack:
   This stack uses Docker Compose because it has 10+ services that need to work together. The compose file defines how they're connected, what ports they use, and where they store data.
 
   </details>
+- **Docker Compose 2.23.2 or newer** - older versions reject the Traefik file. Check with `docker compose version` (put `sudo` in front on Synology, QNAP and UGOS)
 - **SSH access** to your NAS (enable in NAS settings)
 - **VPN Subscription** - Any provider supported by [Gluetun](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers) (Surfshark, NordVPN, PIA, Mullvad, ProtonVPN, etc.)
 - **Usenet Provider** (optional, ~$4-6/month) - Frugal Usenet, Newshosting, Eweka, etc.
@@ -65,7 +66,7 @@ Decide how you'll access your media stack:
 - **Cloudflare account** (free tier)
 
 **For + remote access (Tailscale path):**
-- **Tailscale account** (free tier — up to 100 devices, personal use)
+- **Tailscale account** (free for personal use, up to 6 users)
 
 ---
 
@@ -92,10 +93,11 @@ Decide how you'll access your media stack:
 ### Files You Need To Edit
 
 **Core:**
-- `.env` - Media path, timezone, PUID/PGID, VPN credentials
+- `.env` - Media path, user and group IDs, NAS IP, timezone, VPN credentials, Pi-hole password
+- `docker-compose.arr-stack.yml` - Only on a machine with no `/dev/dri`: delete four lines ([Step 3.1](#31-check-two-devices))
 
 **+ local DNS:**
-- `.env` - Add NAS IP, Pi-hole password, Traefik macvlan settings
+- `.env` - Add Traefik macvlan settings
 
 **+ remote access (Cloudflared path):**
 - `.env` - Add domain, Traefik dashboard auth
@@ -105,7 +107,7 @@ Decide how you'll access your media stack:
 - `.env` - Optional (`TS_HOSTNAME`, `TS_AUTHKEY`, `TS_EXTRA_ROUTES` all have sensible defaults). Defaults to advertising `LAN_SUBNET`
 
 **Files you DON'T edit:**
-- `docker-compose.*.yml` - Work as-is, configured via `.env`
+- `docker-compose.*.yml` - Work as they are, configured via `.env`, apart from the `/dev/dri` case above
 - `pihole/dnsmasq.d/02-local-dns.conf` - Generated from example via sed command
 - `dnscrypt-proxy/dnscrypt-proxy.toml` - dnscrypt-proxy's config: the image default plus a denylist of DNS64 resolvers
 - `traefik/dynamic/tls.yml` - Security defaults
@@ -186,43 +188,161 @@ First, set up the folder structure for your media and get the files from this Gi
 
 > **Just want to try it?** You can clone this repo directly instead of forking. You'll still get updates via `git pull`, but can't push your own changes.
 
+Open the block for your machine and run its commands in order. Each one ends with you inside the stack's folder. Write that path down: the guides use it whenever you come back in a new SSH session.
+
+| Your machine | Stack folder | `MEDIA_ROOT` |
+|---|---|---|
+| Debian / Linux server | `/srv/docker/arr-stack` | `/srv/data` |
+| Synology, Ugreen | `/volume1/docker/arr-stack` | `/volume1/data` |
+| QNAP | `/share/docker/arr-stack` | `/share/data` |
+
+<details>
+<summary><strong>Debian 13 / Linux server (tested on Debian 13)</strong></summary>
+
+Install Docker first if you haven't ([Docker's Debian guide](https://docs.docker.com/engine/install/debian/)).
+
+```bash
+ssh your-username@server-ip
+
+# Let your user run docker without sudo
+sudo usermod -aG docker $USER
+exit
+```
+
+If it says `sudo: command not found`, or that you're not in the sudoers file, run `su -` and then `apt-get install -y sudo && /usr/sbin/usermod -aG sudo your-username`. Log out, log back in and start this block again.
+
+Log back in so the group takes effect, then:
+
+```bash
+ssh your-username@server-ip
+
+# Install git
+sudo apt-get update && sudo apt-get install -y git
+
+# Create media and download folders, owned by you
+sudo mkdir -p /srv/data/media/{tv,movies}
+sudo mkdir -p /srv/data/torrents/{tv,movies}
+sudo mkdir -p /srv/data/usenet/{incomplete,complete/{tv,movies}}
+sudo chown -R "$(id -u):$(id -g)" /srv/data
+
+# Get the stack
+sudo mkdir -p /srv/docker/arr-stack
+sudo chown "$(id -u):$(id -g)" /srv/docker/arr-stack
+git clone https://github.com/Pharkie/ultimate-arr-stack.git /srv/docker/arr-stack  # or your fork
+cd /srv/docker/arr-stack
+```
+
+Two settings to know about when you reach them:
+- **`RENDER_GROUP_ID`** for hardware transcoding: `getent group render | cut -d: -f3` prints it.
+- **`LAN_INTERFACE`** (+ local DNS only): Debian names network ports by hardware (`enp2s0` and the like), not `eth0`. `ip route get 1.1.1.1` shows yours after the word `dev`.
+
+**Moving from UGOS with your data:** UGOS grants share access with its own permission system, which Debian doesn't read. After the move, `PUID` must be able to read your media and stack folders through plain Unix permissions, for example `sudo chgrp <your PGID group> /volume1/data /volume1/docker && sudo chmod 770 /volume1/data /volume1/docker`. Without it every service sees an empty `/data`. Also, `/tmp` is in RAM on Debian 13, so `arr-backup.sh` stages its archive in memory unless you give it a folder.
+
+</details>
+
+<details>
+<summary><strong>Synology (not tested by me)</strong></summary>
+
+> I don't have a Synology. These steps come from documentation and other people's reports. If one is wrong, please [open an issue](https://github.com/Pharkie/ultimate-arr-stack/issues/new) with "Synology" in the title and your DSM version.
+
+In DSM:
+1. **Package Center:** install **Container Manager** and **Git Server** (it provides the `git` command).
+2. **Control Panel** → **Shared Folder:** create **data** and **docker**.
+3. **Control Panel** → **Terminal & SNMP:** tick **Enable SSH service**.
+
+Then on your computer:
+
+```bash
+ssh your-username@nas-ip
+
+# Create media and download folders, owned by you
+sudo mkdir -p /volume1/data/media/{tv,movies}
+sudo mkdir -p /volume1/data/torrents/{tv,movies}
+sudo mkdir -p /volume1/data/usenet/{incomplete,complete/{tv,movies}}
+sudo chown -R "$(id -u):$(id -g)" /volume1/data/media /volume1/data/torrents /volume1/data/usenet
+
+# Get the stack
+sudo mkdir -p /volume1/docker/arr-stack
+sudo chown "$(id -u):$(id -g)" /volume1/docker/arr-stack
+git clone https://github.com/Pharkie/ultimate-arr-stack.git /volume1/docker/arr-stack  # or your fork
+cd /volume1/docker/arr-stack
+```
+
+**Put `sudo` in front of every `docker` command and every `./scripts/...` command in these guides.** Your user can't run Docker without it.
+
+</details>
+
+<details>
+<summary><strong>QNAP (not tested by me)</strong></summary>
+
+> I don't have a QNAP. These steps come from documentation and other people's reports. If one is wrong, please [open an issue](https://github.com/Pharkie/ultimate-arr-stack/issues/new) with "QNAP" in the title and your QTS version.
+
+In QTS:
+1. **App Center:** install **Container Station**.
+2. **Control Panel** → **Shared Folders:** create **data** and **docker**.
+3. **Control Panel** → **Telnet / SSH:** allow SSH connections.
+
+QNAP keeps shared folders under `/share`. Don't create folders at the top level (such as `/volume1`): QTS rebuilds it at every boot, so they disappear.
+
+QNAP has no `git` command, so this uses Docker to run one:
+
+```bash
+ssh your-username@nas-ip
+
+# Create media and download folders, owned by you
+sudo mkdir -p /share/data/media/{tv,movies}
+sudo mkdir -p /share/data/torrents/{tv,movies}
+sudo mkdir -p /share/data/usenet/{incomplete,complete/{tv,movies}}
+sudo chown -R "$(id -u):$(id -g)" /share/data/media /share/data/torrents /share/data/usenet
+
+# Get the stack
+sudo mkdir -p /share/docker/arr-stack
+sudo docker run --rm -v /share/docker/arr-stack:/git alpine/git clone https://github.com/Pharkie/ultimate-arr-stack.git .  # or your fork
+sudo chown -R "$(id -u):$(id -g)" /share/docker/arr-stack
+cd /share/docker/arr-stack
+```
+
+**Put `sudo` in front of every `docker` command and every `./scripts/...` command in these guides.** Where a guide says `git pull`, run this instead:
+
+```bash
+sudo docker run --rm -u "$(id -u):$(id -g)" -v /share/docker/arr-stack:/git alpine/git pull
+```
+
+</details>
+
 <details>
 <summary><strong>Ugreen NAS (UGOS, no longer tested)</strong></summary>
 
-> The stack ran on UGOS until 23 December 2026 and is tested only on Debian 13 since. These steps are as they were then. If something breaks on UGOS, [open an issue](https://github.com/Pharkie/ultimate-arr-stack/issues/new) with "UGOS" in the title, your UGOS version and the output of `docker compose version`. Fixes are welcome as pull requests, but I can't test them.
+> The stack ran on UGOS until 23 December 2026 and is tested only on Debian 13 since. These steps are as they were then, apart from the user and group IDs. If something breaks on UGOS, [open an issue](https://github.com/Pharkie/ultimate-arr-stack/issues/new) with "UGOS" in the title, your UGOS version and the output of `docker compose version`. Fixes are welcome as pull requests, but I can't test them.
 
-Docker comes preinstalled on UGOS - no installation needed! Folders created via SSH don't appear in UGOS Files app, so create top-level folders via GUI.
+Docker comes preinstalled on UGOS. Folders created via SSH don't appear in the UGOS Files app, so create the top-level folders there:
 
 1. Open UGOS web interface → **Files** app
 2. Create shared folders: **data**, **docker**
 3. Inside **data**, create subfolder: **media**, then inside **media** create **tv** and **movies**
 4. Enable SSH: **Control Panel** → **Terminal** → toggle SSH on
-5. SSH into your NAS and create download directories + install git:
+5. SSH into your NAS, create the download folders and get the stack:
 
 ```bash
 ssh your-username@nas-ip
 
-# Install git (Ugreen NAS uses Debian)
+# Install git
 sudo apt-get update && sudo apt-get install -y git
 
-# Create media and download directories
+# Create media and download folders, owned by you
 sudo mkdir -p /volume1/data/media/{tv,movies}
 sudo mkdir -p /volume1/data/torrents/{tv,movies}
 sudo mkdir -p /volume1/data/usenet/{incomplete,complete/{tv,movies}}
-sudo chown -R 1000:1000 /volume1/data/media /volume1/data/torrents /volume1/data/usenet
+sudo chown -R "$(id -u):$(id -g)" /volume1/data/media /volume1/data/torrents /volume1/data/usenet
 
-# Set where the stack lives. Default is volume1; change to /volume2/docker/arr-stack
-# if you want the stack on an SSD or second volume. You'll also set this in .env later.
-NAS_STACK_DIR=/volume1/docker/arr-stack
-
-# Clone the repo
-sudo mkdir -p "$(dirname "$NAS_STACK_DIR")"
-cd "$(dirname "$NAS_STACK_DIR")"
-sudo git clone https://github.com/Pharkie/ultimate-arr-stack.git "$(basename "$NAS_STACK_DIR")"  # or your fork
-sudo chown -R 1000:1000 "$NAS_STACK_DIR"
+# Get the stack
+sudo mkdir -p /volume1/docker/arr-stack
+sudo chown "$(id -u):$(id -g)" /volume1/docker/arr-stack
+git clone https://github.com/Pharkie/ultimate-arr-stack.git /volume1/docker/arr-stack  # or your fork
+cd /volume1/docker/arr-stack
 ```
 
-**Note:** Service configs are stored in Docker named volumes (auto-created on first run). Docker commands on Ugreen NAS need `sudo` by default — to skip that, add your user to the `docker` group once: `sudo usermod -aG docker $USER`, then log out of SSH and back in. After that, plain `docker` and `docker compose` work without `sudo`.
+**Docker needs `sudo` on UGOS.** Either put `sudo` in front of every `docker` command, or add your user to the `docker` group once: `sudo usermod -aG docker $USER`, then log out of SSH and back in.
 
 **Turn off UGOS's Docker auto-update.** In the **Docker** app → **Management** → **Image update**, untick **Update detection** and click **Apply**. When it's on, UGOS updates containers itself every week. It can't rebuild a container that shares gluetun's network, so it deletes Prowlarr, qBittorrent or SABnzbd and fails to create the replacement. This stack pins its image versions in the compose files; update through the repo instead. Details: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#indexers-all-unavailable-every-monday-morning-ugos-docker-auto-update).
 
@@ -241,73 +361,10 @@ Scanning media files for viruses is unnecessary - video/audio files can't contai
 
 </details>
 
-<details>
-<summary><strong>Synology / QNAP</strong></summary>
-
-Use File Station to create:
-- **data** shared folder with subfolder: **media** (containing **tv** and **movies**)
-- **docker** shared folder
-
-Then via SSH:
-```bash
-ssh your-username@nas-ip
-
-# Install git if not present (Synology)
-sudo synopkg install Git
-
-# Create media and download directories
-sudo mkdir -p /volume1/data/media/{tv,movies}
-sudo mkdir -p /volume1/data/torrents/{tv,movies}
-sudo mkdir -p /volume1/data/usenet/{incomplete,complete/{tv,movies}}
-sudo chown -R 1000:1000 /volume1/data/media /volume1/data/torrents /volume1/data/usenet
-
-# Set where the stack lives. Default is volume1; change to /volume2/docker/arr-stack
-# if you want the stack on an SSD or second volume. You'll also set this in .env later.
-NAS_STACK_DIR=/volume1/docker/arr-stack
-
-# Clone the repo
-sudo mkdir -p "$(dirname "$NAS_STACK_DIR")"
-cd "$(dirname "$NAS_STACK_DIR")"
-sudo git clone https://github.com/Pharkie/ultimate-arr-stack.git "$(basename "$NAS_STACK_DIR")"  # or your fork
-sudo chown -R 1000:1000 "$NAS_STACK_DIR"
-```
-
-</details>
-
-<details>
-<summary><strong>Debian 13 / Linux server (tested on Debian 13)</strong></summary>
-
-On Debian 13, three settings differ from a NAS's defaults:
-- **`LAN_INTERFACE`** in `.env`: Debian names network ports by hardware (`enp2s0` and the like), not `eth0`. Check with `ip -br link`.
-- **`PGID`** must be a group the host has: `getent group <name>` gives its number.
-- **`RENDER_GROUP_ID`** for hardware transcoding: `getent group render | cut -d: -f3`. Debian's number differs from UGOS's.
-
-**Moving from UGOS with your data:** UGOS grants share access with its own permission system, which Debian doesn't read. After the move, `PUID` must be able to read your media and stack folders through plain Unix permissions, for example `sudo chgrp <your PGID group> /volume1/data /volume1/docker && sudo chmod 770 /volume1/data /volume1/docker`. Without it every service sees an empty `/data`. Also, `/tmp` is in RAM on Debian 13, so `arr-backup.sh` stages its archive in memory unless you give it a folder.
-
-```bash
-# Install git if needed
-sudo apt-get update && sudo apt-get install -y git
-
-# Create media and download directories
-sudo mkdir -p /srv/data/media/{tv,movies}
-sudo mkdir -p /srv/data/torrents/{tv,movies}
-sudo mkdir -p /srv/data/usenet/{incomplete,complete/{tv,movies}}
-sudo chown -R 1000:1000 /srv/data
-
-# Clone the repo
-cd /srv/docker
-sudo git clone https://github.com/Pharkie/ultimate-arr-stack.git arr-stack  # or your fork
-sudo chown -R 1000:1000 /srv/docker/arr-stack
-```
-
-**Note:** Adjust paths in docker-compose files if using different locations. Service configs are stored in Docker named volumes (auto-created on first run).
-
-</details>
-
 ### Expected Structure
 
 ```
-/volume1/  (or /srv/)
+/volume1/  (or /srv/, or /share/)
 ├── data/
 │   ├── media/                # Library files (TRaSH recommended)
 │   │   ├── movies/           #   Movie library (Radarr → Jellyfin)
@@ -332,7 +389,7 @@ sudo chown -R 1000:1000 /srv/docker/arr-stack
 
 > Only `traefik/` and `cloudflared/` appear as folders on your NAS. Everything else is managed by Docker internally.
 >
-> **Multi-volume NAS?** You can keep your Docker install (the arr-stack files, set via `NAS_STACK_DIR`) on one volume and your media library (set via `MEDIA_ROOT`) on another. For example: Docker on `/volume1/docker/arr-stack` with media on `/volume2/data`, or vice versa. Both are set in `.env` (see Step 2.2 for `MEDIA_ROOT`).
+> **Multi-volume NAS?** The stack's folder and your media can be on different volumes, for example `/volume2/docker/arr-stack` with media on `/volume1/data`. Use your own paths in the commands above and in Step 2.2.
 >
 > **Why this structure?** All media directories live under one `MEDIA_ROOT`, mounted as a single `/data` volume in containers that need both downloads and library access (qBittorrent, SABnzbd, Sonarr, Radarr). This enables **hardlinks**: when Sonarr/Radarr import a file, they create a hardlink instead of copying, making imports instant and using zero extra disk space. See [TRaSH Guides: Hardlinks](https://trash-guides.info/Hardlinks/Hardlinks-and-Instant-Moves/).
 
@@ -340,55 +397,83 @@ sudo chown -R 1000:1000 /srv/docker/arr-stack
 
 ## Step 2: Edit Your Settings
 
-The stack needs your media path, timezone, VPN credentials, and a few passwords. Everything goes in one `.env` file.
+The stack needs your media path, your user and group IDs, your NAS's IP address, VPN credentials, and a password. Everything goes in one `.env` file.
 
-> **Note:** From this point forward, all commands run **on your NAS via SSH**. If you closed your terminal, reconnect with `ssh your-username@nas-ip` and `cd $NAS_STACK_DIR` (or your clone location). **UGOS users:** SSH may time out—re-enable in Control Panel → Terminal if needed.
+> **Note:** From this point forward, all commands run **on your NAS via SSH**, inside the stack's folder. If you closed your terminal, reconnect with `ssh your-username@nas-ip`. **UGOS users:** SSH may switch itself off, so re-enable it in Control Panel → Terminal if needed.
 
 ### 2.1 Copy the Main Configuration File
 
 ```bash
+cd /volume1/docker/arr-stack  # or your folder: see the table in Step 1
 cp .env.example .env
 ```
 
 **How to edit `.env`:** The next sections show lines to find and edit *inside* the file — they're not commands to paste into the shell. Pick whichever editor you're comfortable with:
 
-- **In the SSH terminal:** `nano .env` is the friendliest option (shortcuts shown at the bottom of the screen). Save with `Ctrl+O`, `Enter`, then exit with `Ctrl+X`. Pre-installed on Ugreen, Synology, and QNAP.
+- **In the SSH terminal:** `nano .env` is the friendliest option (shortcuts shown at the bottom of the screen). Save with `Ctrl+O`, `Enter`, then exit with `Ctrl+X`. If your NAS says `nano: command not found`, use the GUI editor.
 - **GUI editor:** Edit via your NAS's web file manager, or use VS Code with the [Remote-SSH extension](https://code.visualstudio.com/docs/remote/ssh) if you'd rather have syntax highlighting and a familiar interface.
 
 Keep `.env` open as you work through the rest of Step 2.
 
-### 2.2 Media Storage Path
+### 2.2 Folders, User and Group
 
-Set `MEDIA_ROOT` in `.env` to match your media folder location:
-
-```bash
-# Examples:
-MEDIA_ROOT=/volume1/data      # Ugreen, Synology
-MEDIA_ROOT=/share/data        # QNAP
-MEDIA_ROOT=/srv/data          # Linux server
-```
-
-Containers run as the user specified by PUID/PGID. This must match who owns your media folders:
+**Folders.** Set both lines to your machine's paths from the table in Step 1. For example, on Synology:
 
 ```bash
-# SSH to NAS, then run:
-ls -ln /volume1/       # Shows folder owners as numbers (UID/GID)
-id                     # Shows YOUR user's UID/GID - these should match
+NAS_STACK_DIR=/volume1/docker/arr-stack
+MEDIA_ROOT=/volume1/data
 ```
 
-If wrong, you'll see errors like "Folder '/tv/' is not writable by user 'abc'" in Sonarr/Radarr.
-
-**PGID must be a group that exists on the NAS.** Check the number in your `.env`:
+**User and group.** The apps read and write your media as this user. Run these two commands and put the numbers in `.env`:
 
 ```bash
-getent group 1000      # put your PGID here; no output means no such group
+id -u      # this number goes in PUID=
+id -g      # this number goes in PGID=
 ```
 
-If the group is missing, UGOS won't let dnscrypt-proxy read its config from the repo, and the container stops with `open /config/dnscrypt-proxy.toml: permission denied`. Create a group in UGOS (**Control Panel** → **User Management** → **User group**), add your user to it, and set `PGID` to the group's number (`getent group <name>` shows it). See [Troubleshooting](TROUBLESHOOTING.md#dnscrypt-proxy-permission-denied-on-its-config-pgid-group-missing).
+If they don't match the owner of your media folders, Sonarr and Radarr say "Folder '/data/media/tv' is not writable by user 'abc'".
+
+**The group must exist on the NAS.** Check:
+
+```bash
+grep ":$(id -g):" /etc/group      # must print a line
+```
+
+If it prints nothing, create a group in your NAS's control panel, add your user to it, and look up its number with `grep <group name> /etc/group`. Put that number in `PGID`, then give the group your folders (use your own number and paths):
+
+```bash
+sudo chgrp -R 1001 /volume1/data/media /volume1/data/torrents /volume1/data/usenet /volume1/docker/arr-stack
+```
+
+Without a real group, UGOS won't let dnscrypt-proxy read its config, and it stops with `permission denied` ([Troubleshooting](TROUBLESHOOTING.md#dnscrypt-proxy-permission-denied-on-its-config-pgid-group-missing)).
 
 > **Do I need a separate non-admin NAS user for the stack?** No. The containers already run as a non-root UID via `PUID`/`PGID`, and the Docker daemon itself runs as root regardless of which NAS login invoked `docker compose` — so a dedicated non-admin account wouldn't shrink the blast radius of a container compromise. Skip it.
 
-### 2.3 Timezone
+### 2.3 Your NAS's IP Address
+
+Find it:
+
+```bash
+ip route get 1.1.1.1      # your address is the number after "src"
+```
+
+Put it in `.env`, replacing the example:
+
+```bash
+NAS_IP=192.168.1.50
+```
+
+**Don't skip this, even for Core.** Pi-hole listens on this address and the VPN waits for Pi-hole, so with the wrong address nothing behind the VPN starts.
+
+The address must be **static** (set on the NAS itself), or Pi-hole won't come back after a reboot. Check:
+
+```bash
+ip -4 addr show | grep dynamic      # no output means static
+```
+
+If it prints a line with your NAS's address, set a static IP: on a NAS, in its network settings; on Debian, see [Troubleshooting](TROUBLESHOOTING.md#pi-hole-doesnt-start-after-reboot). You can carry on now and do it later, but keep the same address.
+
+### 2.4 Timezone
 
 Set your timezone (used for scheduling, logs, and UI times):
 
@@ -396,9 +481,9 @@ Set your timezone (used for scheduling, logs, and UI times):
 TZ=Europe/London              # Find yours: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
 ```
 
-### 2.4 Configure VPN
+### 2.5 Configure VPN
 
-Add your VPN credentials to `.env`. Gluetun supports 30+ providers—find yours below:
+Add your VPN credentials to `.env`. Gluetun supports over 20 providers. Find yours below:
 
 <details>
 <summary><strong>Surfshark (WireGuard)</strong></summary>
@@ -442,19 +527,36 @@ See the Gluetun wiki for your provider:
 - [ProtonVPN](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/protonvpn.md)
 - [All providers](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers)
 
-Update `.env` with your provider's required variables.
+Set `VPN_SERVICE_PROVIDER` to the name on your provider's page, then fill in **one** of these in `.env`. If a line isn't there or starts with `#`, add it or remove the `#`.
 
-**Private Internet Access:** gluetun knows PIA's servers by region, not country, and won't start with `VPN_COUNTRIES` set. Leave `VPN_COUNTRIES=` empty and set `VPN_REGIONS` to a region from [gluetun's list](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/private-internet-access.md), e.g. `VPN_REGIONS=Netherlands`.
+**WireGuard** (AirVPN, FastestVPN, IVPN, Mullvad, NordVPN, ProtonVPN, Surfshark, Windscribe). `WIREGUARD_ADDRESSES` is the `Address` line in your provider's config file:
+```bash
+VPN_TYPE=wireguard
+WIREGUARD_PRIVATE_KEY=your_private_key_here
+WIREGUARD_ADDRESSES=10.14.0.2/16
+```
+- **AirVPN and Windscribe** also give you a preshared key: `WIREGUARD_PRESHARED_KEY=your_preshared_key`.
+- **NordVPN** gives you no address: use `WIREGUARD_ADDRESSES=10.5.0.2/32`.
+
+**OpenVPN** (every other provider):
+```bash
+VPN_TYPE=openvpn
+OPENVPN_USER=your_username
+OPENVPN_PASSWORD='your_password'
+```
+Keep the single quotes: without them a `$` in the password breaks it. Many providers give you a separate username and password for OpenVPN, not your website login; the provider's page in the wiki says where to find them.
+
+A few providers need more than this, such as a certificate. If yours does, add its variables to gluetun's `environment:` list in `docker-compose.arr-stack.yml`.
+
+**Private Internet Access:** use OpenVPN, because gluetun has no WireGuard for PIA, and set `VPN_SERVICE_PROVIDER=private internet access`. Gluetun knows PIA's servers by region, not country, and won't start with `VPN_COUNTRIES` set. Leave `VPN_COUNTRIES=` empty and set `VPN_REGIONS` to a region from [gluetun's list](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/private-internet-access.md), e.g. `VPN_REGIONS=Netherlands`.
 
 </details>
 
 > **Don't want Pi-hole?** Change `DNS_ADDRESS=172.20.0.5` to your preferred public DNS (e.g., `1.1.1.1`, `8.8.8.8`) in `docker-compose.arr-stack.yml`.
 
-### 2.5 Create Passwords
+### 2.6 Create Passwords
 
 **Pi-hole Password:**
-
-> **Static IP required:** Pi-hole binds its DNS listener to `NAS_IP` at boot. Your NAS **must** have a static IP that matches `NAS_IP` in `.env`. If the IP comes from DHCP, Docker may start before it's assigned and Pi-hole will fail. Check with `ip addr show eth0` — if you see `dynamic`, configure a static IP first. See [Troubleshooting](TROUBLESHOOTING.md#pi-hole-doesnt-start-after-reboot) if Pi-hole fails after reboot.
 
 Invent a password. Or, to generate a random one:
 ```bash
@@ -479,18 +581,57 @@ TRAEFIK_DASHBOARD_AUTH='admin:$2y$05$...'
 
 Time to launch your containers and verify everything connects properly.
 
-### 3.1 Deploy
+### 3.1 Check Two Devices
+
+**Graphics (`/dev/dri`).** Jellyfin uses it to convert video. Check that your machine has it:
 
 ```bash
-# Create dnsmasq config directory (+ local DNS users will add DNS entries later)
-mkdir -p pihole/dnsmasq.d
+ls /dev/dri
+```
 
+If it lists files, carry on. If it says `No such file or directory`, Jellyfin can't start until you open `docker-compose.arr-stack.yml`, find the `jellyfin:` section and delete these four lines:
+
+```yaml
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GROUP_ID:-0}"  # Find ID: getent group render | cut -d: -f3
+```
+
+Delete them only there: other sections have `devices:` and `group_add:` lines of their own that must stay.
+
+**Tunnel (`/dev/net/tun`).** The VPN needs it:
+
+```bash
+ls -l /dev/net/tun
+```
+
+If it's missing, load it. Synology is reported to need this:
+
+```bash
+sudo insmod /lib/modules/tun.ko      # on Debian: sudo modprobe tun
+```
+
+Run the `ls` again to check. On Synology it's gone after a reboot, so make it permanent: **Control Panel** → **Task Scheduler** → **Create** → **Triggered Task** → **User-defined script**, user `root`, event **Boot-up**, and paste `insmod /lib/modules/tun.ko` as the script. I haven't tested this on a Synology.
+
+### 3.2 Deploy
+
+```bash
 docker compose -f docker-compose.arr-stack.yml up -d
 ```
 
-> **Port 1900 conflict?** If you get "address already in use" for port 1900, your NAS's built-in media server is using it. Comment out `- "1900:1900/udp"` in the Jellyfin section of the compose file. Jellyfin works fine without it (only affects smart TV auto-discovery).
+The first run downloads all the images, so it can take a while. If it stops with an error, these are the usual ones:
 
-### 3.2 Verify Deployment
+| Error | Fix |
+|---|---|
+| `permission denied` ... `docker.sock` | Put `sudo` in front, or add your user to the `docker` group (Step 1) |
+| `cannot assign requested address` | `NAS_IP` in `.env` isn't this machine's address (Step 2.3) |
+| `error gathering device information` ... `/dev/dri` | Delete the four lines (Step 3.1) |
+| `error gathering device information` ... `/dev/net/tun` | Load the tunnel device (Step 3.1) |
+| `Pool overlaps with other one on this address space` | Another Docker project has the same network range: [Troubleshooting](TROUBLESHOOTING.md#docker-pool-overlaps-with-other-one-on-this-address-space) |
+| `container gluetun is unhealthy` | The VPN didn't connect. `docker logs gluetun --tail 30` says why; check Step 2.5 |
+
+### 3.3 Verify Deployment
 
 ```bash
 # Check all containers are running
@@ -604,10 +745,9 @@ Deploy monitoring, auto-recovery, and disk usage tools.
 
 ## Adding More Services (Core)
 
-Other *arr apps you can add to your Core stack:
+Another *arr app you can add to your Core stack:
 
 - **Lidarr** - Music (port 8686)
-- **Readarr** - Ebooks (port 8787)
 
 <details>
 <summary>Example: Adding Lidarr</summary>
@@ -645,8 +785,8 @@ Other *arr apps you can add to your Core stack:
 
 5. **(+ local DNS)** Add `.lan` domain:
    ```bash
-   # Add to pihole/dnsmasq.d/02-local-dns.conf
-   echo "address=/lidarr.lan/TRAEFIK_LAN_IP" >> pihole/dnsmasq.d/02-local-dns.conf
+   # Change 192.168.1.11 to your TRAEFIK_LAN_IP
+   echo "address=/lidarr.lan/192.168.1.11" >> pihole/dnsmasq.d/02-local-dns.conf
 
    # Add Traefik route to traefik/dynamic/local-services.yml
    # (router + service, see existing entries as template)
