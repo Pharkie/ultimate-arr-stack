@@ -166,22 +166,22 @@ Tools → Options → Speed:
 
 Tools → Options → BitTorrent:
 - **Encryption mode:** Allow encryption
-- **Seeding Limits → When inactive for:** `30` minutes → **Pause torrent**
+- **Seeding Limits → When inactive seeding time reaches:** `30` minutes → **Stop torrent**
 
-Tools → Options → Speed → Queue:
+Tools → Options → BitTorrent → Torrent Queueing:
 - **Maximum active downloads:** `5`
 - **Maximum active uploads:** `5`
 - **Maximum active torrents:** `10`
 
-> These follow [TRaSH Guides qBittorrent recommendations](https://trash-guides.info/Downloaders/qBittorrent/Basic-Setup/). Speed limits are left at unlimited since the VPN is the bottleneck. The inactivity timeout pauses stalled torrents so Sonarr/Radarr can detect them and automatically search for alternatives. Concurrent limits prevent overloading the NAS when many torrents are queued — the rest wait in line.
+> These follow [TRaSH Guides qBittorrent recommendations](https://trash-guides.info/Downloaders/qBittorrent/Basic-Setup/). Speed limits are left at unlimited since the VPN is the bottleneck. The inactivity timeout stops stalled torrents so Sonarr/Radarr can detect them and automatically search for alternatives. Concurrent limits prevent overloading the NAS when many torrents are queued — the rest wait in line.
 
-> **Mobile access?** The default UI is poor on mobile. This stack includes [VueTorrent](https://github.com/VueTorrent/VueTorrent)—enable it at Tools → Options → Web UI → Use alternative WebUI → `/vuetorrent`.
+> **Mobile access?** The default UI is poor on mobile. This stack includes [VueTorrent](https://github.com/VueTorrent/VueTorrent)—enable it at Tools → Options → WebUI → Use alternative WebUI → `/vuetorrent`.
 
 ### Auth bypass for local networks
 
 qBittorrent bans IPs after repeated failed login attempts (e.g., from scripts or Sonarr/Radarr reconnections). To prevent this, whitelist your Docker and LAN subnets:
 
-Tools → Options → Web UI → Authentication:
+Tools → Options → WebUI → Authentication:
 - **Bypass authentication for clients on localhost:** ✅
 - **Bypass authentication for clients in whitelisted IP subnets:** ✅
 - **Whitelisted subnets:** `172.20.0.0/24, 192.168.1.0/24, 127.0.0.0/8`
@@ -196,32 +196,19 @@ Tools → Options → Web UI → Authentication:
 
 These settings follow [TRaSH Guides SABnzbd recommendations](https://trash-guides.info/Downloaders/SABnzbd/Basic-Setup/):
 
-**Config (⚙️) → Sorting:**
-- **Enable TV Sorting:** ❌
-- **Enable Movie Sorting:** ❌
-- **Enable Date Sorting:** ❌
+**Config (⚙️) → Sorting:** leave it empty, or untick **Enabled** on every sorter there.
 
-> Sorting must be disabled — Sonarr/Radarr handle all file organization. SABnzbd sorting causes files to end up in unexpected paths.
+> Sorting must be off — Sonarr/Radarr handle all file organization. SABnzbd sorting causes files to end up in unexpected paths.
 
 **Config (⚙️) → Switches:**
 - **Propagation delay:** `5` minutes (waits for Usenet propagation before downloading)
 - **Check result of unpacking:** ✅ (only processes successfully unpacked jobs)
 - **Deobfuscate final filenames:** ✅ (cleans up obfuscated filenames)
-
-**Config (⚙️) → Special:**
 - **Unwanted extensions:** Add common junk file extensions. See [TRaSH's full list](https://trash-guides.info/Downloaders/SABnzbd/Basic-Setup/#unwanted-extensions) for the recommended blacklist.
 
 ### SABnzbd hostname whitelist (.lan DNS)
 
-`configure-apps.sh` adds `gluetun` and `sabnzbd.lan` to SABnzbd's hostname whitelist; without them SABnzbd refuses Sonarr, Radarr and `sabnzbd.lan` with `403 Forbidden`. To add `sabnzbd.lan` by hand:
-- Config (⚙️) → Special → **host_whitelist** → add `sabnzbd.lan`
-- Save, then restart SABnzbd container
-
-Or via SSH:
-```bash
-docker exec sabnzbd sed -i 's/^host_whitelist = .*/&, sabnzbd.lan/' /config/sabnzbd.ini
-docker restart sabnzbd
-```
+`configure-apps.sh` adds `gluetun` and `sabnzbd.lan` to SABnzbd's hostname whitelist; without them SABnzbd refuses Sonarr, Radarr and `sabnzbd.lan` with `403 Forbidden`. To add them by hand: Config (⚙️) → Special → **host_whitelist** → add `gluetun, sabnzbd.lan` after what's there → Save.
 
 ---
 
