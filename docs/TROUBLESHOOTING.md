@@ -239,19 +239,25 @@ docker run --rm --network container:gluetun curlimages/curl:latest \
   -s --max-time 20 https://api.ipify.org        # should print the VPN exit IP
 ```
 
-**Fix (persistent, applied automatically):** `qbittorrent/custom-services.d/bind-vpn-interface` is mounted into the container. It waits for the WebUI, asserts the binding through the API, and re-checks every 5 minutes — so a rebuilt `qbittorrent-config` volume, or someone changing the setting by hand, self-heals within minutes. When it corrects the binding it also forces a re-announce, so stuck torrents recover immediately instead of waiting up to 30 minutes for their next scheduled announce.
+**Fix:** bind it once, and qBittorrent keeps the setting across restarts. Either:
+
+- run `QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh`, which sets it with your other settings, or
+- in qBittorrent, Tools → Options → Advanced → **Network interface:** `tun0` → Save.
+
+**If the setting keeps getting lost:** the container also runs `qbittorrent/custom-services.d/bind-vpn-interface`, which sets the binding again every 5 minutes. It has no password, so it works only where qBittorrent lets local calls in without one, which a new install doesn't. Its log says which you have:
 
 ```bash
-docker compose -f docker-compose.arr-stack.yml up -d qbittorrent
-docker logs qbittorrent 2>&1 | grep bind-vpn-interface   # confirms what it set
+docker logs qbittorrent 2>&1 | grep bind-vpn-interface
 ```
 
-> **Do not "simplify" this into a `custom-cont-init.d` script that edits `qBittorrent.conf` directly.** That was tried and fails: qBittorrent rewrites the config from its in-memory state at startup, so keys written before the daemon starts are silently discarded. Verified against throwaway volumes — a pre-start script lost `Session\InterfaceName` every time, and on an existing config lost *both* keys. The WebUI API after startup is the only reliable path. (No credentials needed: `WebUI\LocalHostAuth=false` and `127.0.0.0/8` is in `WebUI\AuthSubnetWhitelist`.)
+> **Do not "simplify" this into a `custom-cont-init.d` script that edits `qBittorrent.conf` directly.** That was tried and fails: qBittorrent rewrites the config from its in-memory state at startup, so keys written before the daemon starts are silently discarded. Verified against throwaway volumes — a pre-start script lost `Session\InterfaceName` every time, and on an existing config lost *both* keys. The WebUI API after startup is the only reliable path.
 
-**Fix (manual, one-off)** — same change through the API, if you'd rather not recreate the container:
+**From the command line instead:**
 ```bash
-# Uses the qBittorrent WebUI API; QBIT_USER/QBIT_PASSWORD come from .env
-curl -s -c /tmp/qb -d "username=$QBIT_USER&password=$QBIT_PASSWORD" \
+# Your qBittorrent web login
+QBIT_USER='admin'
+QBIT_PASSWORD='your_password'
+curl -s -c /tmp/qb --data-urlencode "username=$QBIT_USER" --data-urlencode "password=$QBIT_PASSWORD" \
   http://172.20.0.3:8085/api/v2/auth/login
 curl -s -b /tmp/qb -X POST http://172.20.0.3:8085/api/v2/app/setPreferences \
   --data-urlencode 'json={"current_network_interface":"tun0","current_interface_address":""}'
@@ -276,6 +282,8 @@ docker compose -f docker-compose.arr-stack.yml up -d --remove-orphans
 This happened for real on 2026-08-01 (~20:30 BST): a single `--remove-orphans` run removed **traefik, camera-listen, cloudflared, diun, uptime-kuma, beszel, beszel-agent, gluetun-recover, deunhealth, duc and configarr** in one stroke. Volumes and configs survived (downtime only), and everything had to be restored file by file.
 
 The same split has a second face: **recreate a service only via the file that defines it.** Attachments and settings that live in one file are silently dropped if the container is ever brought up through another path — e.g. traefik's `traefik-lan` macvlan (its `192.168.1.11` LAN presence) exists only in `docker-compose.traefik.yml`; a traefik container created without that file comes up bridge-only and **every `.lan` URL dies while the container still reports healthy** (also observed 2026-08-01).
+
+**Guard against it:** put `COMPOSE_IGNORE_ORPHANS=true` in `.env` (new installs have it from `.env.example`). Docker then stops suggesting the flag, and `up` refuses it. `down` doesn't: `down --remove-orphans` still deletes every container.
 
 If you actually need to prune an orphan, remove that one container by name with `docker rm`.
 
@@ -338,7 +346,7 @@ docker stop sabnzbd
 # 2. Delete the postproc queue to clear the stuck job
 #    (The history API delete is NOT enough — the postproc queue is separate
 #    and will re-trigger the loop on every restart)
-sudo rm /volume1/@docker/volumes/arr-stack_sabnzbd-config/_data/admin/postproc2.sab
+docker run --rm -v arr-stack_sabnzbd-config:/config alpine rm /config/admin/postproc2.sab
 
 # 3. Delete all failed _UNPACK_ attempts to reclaim disk space
 rm -rf /volume1/data/usenet/incomplete/_UNPACK_<release_name>*
@@ -382,6 +390,25 @@ getent group 1000      # your PGID; no output means the group doesn't exist
 docker compose -f docker-compose.arr-stack.yml up -d dnscrypt-proxy
 ```
 
+## Docker: "Pool overlaps with other one on this address space"
+
+**Symptom:** The first `docker compose up` stops with `Pool overlaps with other one on this address space`.
+
+**Cause:** This stack uses the network ranges `172.20.0.0/24` and `10.8.1.0/24`. Docker also hands out `172.20.x.x` to other projects on its own, so one you started earlier may already have it.
+
+**Diagnose:**
+```bash
+docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
+
+Look for another network whose range starts with `172.20.` or `10.8.1.`. Its name usually starts with the project's name.
+
+**Fix:** If nothing uses that network any more, delete it with `docker network rm` and its name. If a project uses it, let this stack start first:
+
+1. In the other project's folder, run `docker compose down`.
+2. In this stack's folder, run `docker compose -f docker-compose.arr-stack.yml up -d`.
+3. In the other project's folder, run `docker compose up -d`. Docker gives it a different range, unless its compose file asks for that one. If it does, change it there.
+
 ## Pi-hole: Doesn't Start After Reboot
 
 **Symptom:** After every NAS reboot, Pi-hole stays in `Exited (128)` state. All other containers start fine. Your network loses DNS resolution until you manually `docker start pihole`.
@@ -399,31 +426,39 @@ docker inspect pihole --format "{{.State.Error}}"
 # Look for: "listen tcp4 <IP>:53: bind: cannot assign requested address"
 
 # Confirm your IP is from DHCP
-ip addr show eth0 | grep inet
-# "dynamic" = DHCP (the problem). No "dynamic" = static (correct).
+ip -4 addr show | grep dynamic
+# A line with your NAS's address = DHCP (the problem). No output = static (correct).
 ```
 
-**Fix:** Configure a static IP on the NAS itself (not just a DHCP reservation on your router):
+**Fix:** Set a static IP on the NAS itself (not just a DHCP reservation on your router). Use the address in `NAS_IP`.
+
+**On a NAS** (Synology, QNAP), use its control panel's network settings. UGOS has the same setting but was seen going back to DHCP at reboot. If that happens to you, see [the next entry](#docker-ports-not-published-after-reboot-containers-running-nothing-listening) for starting the stack at boot.
+
+**On Debian**, a wrong value can cut off SSH, so have a screen and keyboard within reach. Find your port's name (the word after `dev`) and your router's address (the number after `via`):
+
 ```bash
-# Back up current config
-sudo cp /etc/network/interfaces.d/ifcfg-eth0 /etc/network/interfaces.d/ifcfg-eth0.bak
-
-# Edit to static (replace IP, gateway, netmask with YOUR network values)
-sudo tee /etc/network/interfaces.d/ifcfg-eth0 << 'EOF'
-auto eth0
-iface eth0 inet static
-    address 192.168.1.100
-    netmask 255.255.255.0
-    gateway 192.168.1.1
-    dns-nameservers 1.1.1.1 8.8.8.8
-iface eth0 inet6 dhcp
-EOF
-
-# Reboot and verify
-sudo reboot
-# After reboot: ip addr show eth0 should show NO "dynamic" flag
-# docker ps should show pihole Up
+ip route get 1.1.1.1
+sudo cat /etc/network/interfaces
 ```
+
+If the file has a line like `iface enp2s0 inet dhcp`, back the file up, then open it:
+
+```bash
+sudo cp /etc/network/interfaces /etc/network/interfaces.bak
+sudo nano /etc/network/interfaces
+```
+
+Replace that one line with these, using your own port name and addresses:
+
+```text
+iface enp2s0 inet static
+    address 192.168.1.50/24
+    gateway 192.168.1.1
+```
+
+Then check that `/etc/resolv.conf` has a `nameserver` line, and `sudo reboot`. Afterwards the check above should print nothing for that address, and `docker ps` should show pihole up.
+
+If your port isn't in that file, another program manages it. With a desktop installed it's usually NetworkManager: run `sudo nmtui`, choose **Edit a connection**, and set **IPv4 CONFIGURATION** to **Manual**.
 
 **Why DHCP reservation isn't enough:** A DHCP reservation on your router guarantees the same IP every time, but the NAS still *obtains* it via DHCP at boot. The DHCP handshake takes a few seconds — by which time Docker has already tried and failed to start Pi-hole. A static IP is configured directly on the NAS, so it's available the moment the interface comes up — no router involved, no delay.
 

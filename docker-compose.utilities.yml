@@ -101,6 +101,7 @@ services:
   gluetun-recover:
     image: docker:29.10-cli
     container_name: gluetun-recover
+    init: true  # a shell as PID 1 ignores the stop signal, so every stop took 10s and a kill
     <<: *default-security
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -208,7 +209,7 @@ services:
       arr-stack:
         ipv4_address: 172.20.0.14
     volumes:
-      - /volume1:/scan/volume1:ro      # NAS data (read-only)
+      - ${DUC_SCAN_PATH:-/volume1}:/scan${DUC_SCAN_PATH:-/volume1}:ro  # Folder to measure (read-only)
       - duc-index:/database            # Persistent index
       - ./duc/scan.sh:/scan.sh:ro      # Crash-safe index swap; see the script
     ports:

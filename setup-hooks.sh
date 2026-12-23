@@ -21,10 +21,26 @@ fi
 HOOKS_DIR="$COMMON_GIT_DIR/hooks"
 mkdir -p "$HOOKS_DIR"
 
-# Link by full path, so the hook resolves the same from any worktree and always
-# runs the current scripts/pre-commit. -f replaces an old hook or copy.
-ln -sfn "$HOOK_SRC" "$HOOKS_DIR/pre-commit"
-echo "  Linked $HOOKS_DIR/pre-commit -> $HOOK_SRC"
+# One hook serves every worktree of the clone, so it must not name a checkout:
+# it runs the scripts/pre-commit of whichever worktree is committing, and stops
+# the commit if that is missing. Written beside and moved into place, because
+# older versions installed a symlink and writing through it would overwrite
+# scripts/pre-commit itself.
+HOOK="$HOOKS_DIR/pre-commit"
+cat > "$HOOK.new" <<'EOF'
+#!/bin/sh
+# Installed by ultimate-arr-stack's setup-hooks.sh. Runs the checks of the
+# worktree you are committing in.
+top="$(git rev-parse --show-toplevel)" || exit 1
+if [ ! -x "$top/scripts/pre-commit" ]; then
+    echo "COMMIT STOPPED: $top/scripts/pre-commit is missing or not executable, so nothing was checked." >&2
+    exit 1
+fi
+exec "$top/scripts/pre-commit" "$@"
+EOF
+chmod +x "$HOOK.new"
+mv -f "$HOOK.new" "$HOOK"
+echo "  Installed $HOOK"
 
 chmod +x "$HOOK_SRC" "$REPO"/scripts/lib/*.sh
 echo "  Made the hook and its checks executable"

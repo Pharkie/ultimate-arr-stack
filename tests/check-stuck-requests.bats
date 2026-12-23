@@ -170,6 +170,7 @@ case "$method $url" in
   "GET http://localhost:8989/api/v3/release?episodeId="*) serve_or_empty "sonarr-release-${url##*=}" ;;
   "GET http://localhost:8989/api/v3/indexer") serve sonarr-indexers ;;
   "GET http://localhost:7878/api/v3/indexer") serve radarr-indexers ;;
+  "GET http://localhost:7878/api/v3/system/status") [ -z "${RADARR_DOWN:-}" ] || exit 22; echo "{}" ;;
   "GET http://localhost:7878/api/v3/movie/"*) serve "radarr-movie-${url##*/}" ;;
   "GET http://localhost:7878/api/v3/history/movie?movieId="*) serve "radarr-history-${url##*=}" ;;
   "GET http://localhost:7878/api/v3/release?movieId="*) serve_or_empty "radarr-release-${url##*=}" ;;
@@ -596,4 +597,15 @@ PY
     assert_failure
     assert_output --partial "--post needs HA_WEBHOOK_URL"
     [ ! -s "$CURL_LOG" ]
+}
+
+@test "Radarr or Sonarr not answering: exit 1 and a notice, not films reported as gone" {
+    export HA_WEBHOOK_URL="http://ha.test/api/webhook/test"
+    export RADARR_DOWN=1
+    rm "$FIX/sonarr-series.json"
+    run "$STACK/scripts/check-stuck-requests.sh" --post
+    [ "$status" -eq 1 ]
+    assert_output --partial "NOT CHECKED: Sonarr, Radarr"
+    refute_output --partial "Radarr has no such movie"
+    grep -q 'could not be read, so this check is incomplete' "$HA_NOTICE"
 }

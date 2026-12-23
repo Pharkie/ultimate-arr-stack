@@ -1,0 +1,22 @@
+# What run.sh changes in docker-compose.arr-stack.yml, and nothing else.
+services:
+  # No VPN account here, so a container that only waits stands in for gluetun.
+  # It keeps gluetun's name, address and ports, and the apps behind it share its
+  # network as they do for real.
+  gluetun:
+    image: alpine:3.20
+    init: true
+    entrypoint: ["sleep", "infinity"]
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 5s
+
+  # Its start-up waits up to 3 minutes for the VPN's tun0, which the stand-in
+  # doesn't have. tests/compose-validation.bats tests that wait.
+  qbittorrent:
+    entrypoint: ["/init"]
+
+  # A CI machine has no graphics chip, so /dev/dri is an empty stand-in.
+  jellyfin:
+    devices:
+      - /dev/null:/dev/dri

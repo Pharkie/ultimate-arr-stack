@@ -30,30 +30,25 @@ Copy this file to `config.local.md` and fill in your values.
 | Gluetun | 172.20.0.3 |
 | Jellyfin | 172.20.0.4 |
 | Pi-hole | 172.20.0.5 |
-| WireGuard | 172.20.0.6 |
+| dnscrypt-proxy | 172.20.0.6 |
 | Seerr | 172.20.0.8 |
 | Bazarr | 172.20.0.9 |
+| Sonarr | 172.20.0.10 |
+| Radarr | 172.20.0.11 |
 | Cloudflared | 172.20.0.12 |
 | Uptime Kuma | 172.20.0.13 |
 | duc | 172.20.0.14 |
+| Beszel | 172.20.0.15 |
 
-## Service URLs
+## Public URLs
 
-Replace `yourdomain.com` with your actual domain:
+Only these go through the tunnel. Everything else is on the home network only.
 
 | Service | URL |
 |---------|-----|
 | Traefik Dashboard | https://traefik.yourdomain.com |
 | Jellyfin | https://jellyfin.yourdomain.com |
 | Seerr | https://seerr.yourdomain.com |
-| Sonarr | https://sonarr.yourdomain.com |
-| Radarr | https://radarr.yourdomain.com |
-| Prowlarr | https://prowlarr.yourdomain.com |
-| qBittorrent | https://qbit.yourdomain.com |
-| Bazarr | https://bazarr.yourdomain.com |
-| Pi-hole | https://pihole.yourdomain.com/admin |
-| WireGuard | https://wg.yourdomain.com |
-| Uptime Kuma | https://uptime.yourdomain.com |
 
 ## Local Access (when on home network)
 

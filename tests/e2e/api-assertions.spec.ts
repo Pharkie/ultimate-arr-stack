@@ -11,7 +11,7 @@ import { url, requireStackReachable, dockerExec, assertDownloadClientsHealthy, r
 // Sonarr's API and concluded the tunnel was up, on the stated premise that
 // "Sonarr/Radarr/qBittorrent run through Gluetun (network_mode:
 // service:gluetun)". That premise is false: Sonarr and Radarr were moved OFF
-// the VPN netns onto the bridge (docs/MIGRATION-arr-off-vpn.md), so the test
+// the VPN netns onto the bridge (docs/UPGRADING.md, v1.7.22 to v1.7.23), so the test
 // passed identically whether the VPN was working, misrouted, or leaking.
 // vpn-security.spec.ts compares real egress IPs per service instead.
 

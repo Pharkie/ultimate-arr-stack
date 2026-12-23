@@ -17,7 +17,7 @@ Works on Ugreen, Synology, QNAP, or any Docker host.
 - **Best practices built in** — Downloads appear instantly without using extra disk space, files are named consistently, and download settings are tuned for security and performance. Based on [TRaSH Guides](https://trash-guides.info/).
 - **Everything you need** — Jellyfin, Sonarr, Radarr, Prowlarr, Bazarr, Seerr, qBittorrent, SABnzbd, Pi-hole, Cloudflare Tunnel, Tailscale. Modular — skip what you don't need, add what you do (e.g. Lidarr).
 - **Step-by-step guide** — Not just a docker-compose file in a repo.
-- **Flexible** — Supports 30+ VPN providers. Plex users can swap or add Jellyfin (see [Plex guide](docs/SETUP.md#plex)).
+- **Flexible** — Supports over 20 VPN providers. Plex users can swap or add Jellyfin (see [Plex guide](docs/SETUP.md#plex)).
 - **Privacy by default** — All downloads route through your VPN.
 
 <details>
@@ -26,11 +26,11 @@ Works on Ugreen, Synology, QNAP, or any Docker host.
 - **Hardlinks** — Single volume mount enables instant imports with zero extra disk space
 - **TRaSH naming** — Standardised file naming with quality, codec, HDR, and release group info
 - **Local `.lan` domains** — `http://sonarr.lan` instead of port numbers
-- **Intel Quick Sync** — GPU-accelerated transcoding on Intel NAS (Ugreen DXP4800+, etc.). Remove 4 lines from compose file if no Intel GPU.
+- **Intel Quick Sync** — GPU-accelerated transcoding on Intel NAS (Ugreen DXP4800+, etc.). No `/dev/dri` on your machine? Delete four lines ([Step 3.1](docs/SETUP.md#31-check-two-devices)).
 - **Auto-recovery** — Services restart when VPN reconnects
 - **Container hardening** — All capabilities dropped, `no-new-privileges` enforced, re-added only where required
 - **Production healthchecks** — Not just "is the process running?"
-- **One-command backup script** — Essential configs to ~13MB
+- **One-command backup script** — Essential configs and databases to ~66MB
 - **Pre-commit hooks** — For contributors: validates secrets, YAML, port conflicts
 
 </details>
@@ -81,7 +81,7 @@ If this project helped you, give it a ⭐ to help others find it, or buy me a co
 
 ## LLM Generated, Human Reviewed
 
-This code was generated with [Claude Code](https://claude.ai/claude-code) (Anthropic), mostly on Claude Opus 4.6 and 4.7. Development was overseen by the human author with attention to reliability and security. Architectural decisions, configuration choices, and development sessions were closely planned, directed and verified by the human author throughout. The code and test results were reviewed and tested by the human author beyond the LLM. Still, the code has had limited manual review. I encourage you to make your own checks and use this code at your own risk.
+This code was generated with [Claude Code](https://claude.ai/claude-code) (Anthropic), mostly on Claude Opus 4.6 and 4.7. The whole repo was reviewed in December 2026 with Claude Opus 5.6, including fresh installs on a clean Debian 13 machine. Development was overseen by the human author with attention to reliability and security. Architectural decisions, configuration choices, and development sessions were closely planned, directed and verified by the human author throughout. The code and test results were reviewed and tested by the human author beyond the LLM. Still, the code has had limited manual review. I encourage you to make your own checks and use this code at your own risk.
 
 ## License
 

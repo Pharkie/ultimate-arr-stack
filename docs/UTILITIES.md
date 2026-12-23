@@ -8,6 +8,10 @@ Deploy additional utilities for monitoring and NAS optimization:
 docker compose -f docker-compose.utilities.yml up -d
 ```
 
+> **On ARM (a Raspberry Pi, some NASes):** duc has no ARM version and restarts forever. Leave it out: `docker compose -f docker-compose.utilities.yml up -d --scale duc=0`
+
+> **beszel-agent keeps restarting?** That's normal until you give it a key: see [Beszel Setup](#beszel-setup).
+
 | Service | Description | Access |
 |---------|-------------|--------|
 | **deunhealth** | Auto-restarts services when VPN recovers | Internal |
@@ -21,7 +25,7 @@ docker compose -f docker-compose.utilities.yml up -d
 
 ## Uptime Kuma Setup
 
-Uptime Kuma monitors service health. After first launch, open http://NAS_IP:3001 (or http://uptime.lan) and create an admin account.
+Uptime Kuma monitors service health. After first launch, open http://NAS_IP:3001 (or http://uptime.lan), choose **SQLite** when it asks for a database, and create an admin account. Do this before you run any command below: they damage a Kuma that isn't set up yet.
 
 **Adding monitors**: Uptime Kuma has no API — configure monitors through the web UI or directly via SQLite:
 
@@ -73,10 +77,10 @@ echo "push URL: http://localhost:3001/api/push/$TOKEN"
 ```
 
 The cron entry pushes only when the script exits 0, and logs the output when it
-does not:
+does not. Make its log folder first: `mkdir -p /volume1/docker/arr-stack/logs`.
 
 ```cron
-*/5 * * * * /path/to/arr-stack/scripts/check-vpn.sh > /tmp/check-vpn.last 2>&1 && curl -fsS -m 10 "http://localhost:3001/api/push/YOUR_TOKEN?status=up&msg=OK" > /dev/null || { echo "--- $(date) ---"; cat /tmp/check-vpn.last; } >> /path/to/arr-stack/logs/check-vpn.log
+*/5 * * * * /volume1/docker/arr-stack/scripts/check-vpn.sh > /tmp/check-vpn.last 2>&1 && curl -fsS -m 10 "http://localhost:3001/api/push/YOUR_TOKEN?status=up&msg=OK" > /dev/null || { echo "--- $(date) ---"; cat /tmp/check-vpn.last; } >> /volume1/docker/arr-stack/logs/check-vpn.log
 ```
 
 The monitor interval is 600s against a 300s cron, so one slow or missed run does

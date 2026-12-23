@@ -74,7 +74,7 @@ test.describe('VPN security', () => {
     });
   }
 
-  // Sonarr and Radarr moved to the bridge (docs/MIGRATION-arr-off-vpn.md) so a
+  // Sonarr and Radarr moved to the bridge (docs/UPGRADING.md, v1.7.22 to v1.7.23) so a
   // VPN reconnect no longer cuts them off from Seerr and Bazarr. Exiting via
   // the VPN means that move was undone, and they are back to breaking on
   // every reconnect.

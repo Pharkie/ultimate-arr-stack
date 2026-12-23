@@ -1,4 +1,5 @@
 #!/usr/bin/with-contenv bash
+# shellcheck shell=bash
 # ---------------------------------------------------------------------------
 # Keep qBittorrent's BitTorrent traffic pinned to the VPN tunnel interface.
 #
@@ -27,15 +28,15 @@
 #   lost Session\InterfaceName every time). The WebUI API is the only reliable
 #   way to set this, which means applying it *after* qBittorrent is up.
 #
-#   On a configured stack no credentials are needed: WebUI\LocalHostAuth=false
-#   and 127.0.0.0/8 is in WebUI\AuthSubnetWhitelist, so localhost API calls
-#   bypass authentication. A *freshly rebuilt* volume has neither, so the API
-#   answers 403 -- see the 403 branch below. scripts/configure-apps.sh covers
-#   that case: it recovers the temp password from the container log, sets the
-#   auth bypasses, and applies this same binding.
+#   It has no password, so it only works where qBittorrent lets local calls in
+#   without one (WebUI\LocalHostAuth=false, or 127.0.0.0/8 in
+#   WebUI\AuthSubnetWhitelist). Neither is set on a new install. The API then
+#   answers 403, and this script says so once and keeps trying.
+#   scripts/configure-apps.sh sets the same binding with your password, and
+#   qBittorrent keeps it across restarts.
 #
 # The loop re-asserts the binding periodically, so this also self-heals if the
-# setting is ever changed by hand or lost to a config-volume rebuild.
+# setting is ever changed by hand.
 #
 # See docs/TROUBLESHOOTING.md -> "Torrents Stall Forever at 0% / metaDL".
 # ---------------------------------------------------------------------------
@@ -58,28 +59,19 @@ for _ in $(seq 1 150); do
     sleep 2
 done
 
-# 403 means the API is up but rejecting us. That is the expected state on a
-# freshly rebuilt config volume: LocalHostAuth defaults to true and the subnet
-# whitelist is empty, so unauthenticated localhost calls are refused. Say so
-# plainly rather than looping in silence -- scripts/configure-apps.sh recovers
-# the temporary password from the container log and sets this (and the auth
-# bypasses) properly, so that is the right thing to run after a rebuild.
-if [[ "$code" == "403" ]]; then
-    log "preferences API returns 403 (unauthenticated localhost calls refused)."
-    log "Normal on a rebuilt config volume. Run scripts/configure-apps.sh on the"
-    log "NAS to set credentials, the auth whitelist, and this binding."
-    exec sleep infinity
-fi
-
-if [[ "$code" != "200" ]]; then
-    log "preferences API never became reachable (last code: ${code})"
-    exec sleep infinity
-fi
-
+refused=false
 while true; do
     code="$(prefs_code)"
 
-    if [[ "$code" != "200" ]]; then
+    if [[ "$code" == "403" ]]; then
+        # Once is enough: on most installs this never changes.
+        if ! $refused; then
+            log "qBittorrent wants a password, so this can't check the VPN binding."
+            log "Set it once with scripts/configure-apps.sh, or by hand: Options >"
+            log "Advanced > Network interface > ${IFACE}. qBittorrent keeps it."
+            refused=true
+        fi
+    elif [[ "$code" != "200" ]]; then
         log "preferences fetch failed (HTTP ${code}); retrying in ${INTERVAL}s"
     else
         # Note: an unset interface is reported as "" -- a legitimate value that

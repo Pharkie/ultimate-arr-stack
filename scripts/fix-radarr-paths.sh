@@ -31,13 +31,13 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
-RADARR_API_KEY=$(grep "^RADARR_API_KEY=" "$ENV_FILE" | cut -d= -f2)
+RADARR_API_KEY=$(sed -n 's/^RADARR_API_KEY=//p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")
 if [ -z "$RADARR_API_KEY" ]; then
   echo "ERROR: RADARR_API_KEY not found in .env"
   exit 1
 fi
 
-MEDIA_ROOT=$(grep "^MEDIA_ROOT=" "$ENV_FILE" | cut -d= -f2)
+MEDIA_ROOT=$(sed -n 's/^MEDIA_ROOT=//p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")
 MOVIES_DIR="${MEDIA_ROOT}/media/movies"
 
 if [ ! -d "$MOVIES_DIR" ]; then
@@ -73,17 +73,22 @@ with open(os.path.join(TMPDIR, "disk_dirs.txt")) as f:
 import unicodedata
 
 def strip_accents(s):
-    """Convert accented chars to ASCII (e.g., ā → a, é → e)."""
-    return "".join(
-        c for c in unicodedata.normalize("NFD", s)
-        if unicodedata.category(c) != "Mn"
-    )
+    """Convert accented Latin letters to ASCII (e.g., ā → a, é → e). Marks on
+    other scripts stay: in Japanese they make a different letter."""
+    out = ""
+    for c in unicodedata.normalize("NFD", s):
+        if unicodedata.category(c) == "Mn" and out and out[-1].isascii():
+            continue
+        out += c
+    return unicodedata.normalize("NFC", out)
 
+# Letters and digits of any alphabet. Keeping only a-z left a Japanese title
+# with nothing but its year, so it matched any other film of that year.
 def normalize(s):
-    return re.sub(r"[^a-z0-9]", "", strip_accents(s).lower())
+    return re.sub(r"[\W_]", "", strip_accents(s).lower())
 
 def normalize_no_articles(s):
-    s = re.sub(r"[^a-z0-9 ]", "", strip_accents(s).lower()).strip()
+    s = re.sub(r"[^\w ]|_", "", strip_accents(s).lower()).strip()
     s = re.sub(r"^(the|a|an)\s+", "", s)
     s = re.sub(r",?\s*(the|a|an)$", "", s)
     return re.sub(r"\s+", "", s)
@@ -130,7 +135,7 @@ for m in movies:
         norm_title = normalize_no_articles(title_part)
         for c in candidates:
             c_title = re.sub(r"\s*\(\d{4}\)\s*$", "", c)
-            if normalize_no_articles(c_title) == norm_title:
+            if norm_title and normalize_no_articles(c_title) == norm_title:
                 match = c
                 break
 

@@ -14,7 +14,8 @@ set -euo pipefail
 #   ./scripts/queue-cleanup.sh --apply -v     # remove with verbose output
 #
 # Cron (Thursday 2am):
-#   0 2 * * 4 $NAS_STACK_DIR/scripts/queue-cleanup.sh --apply >> $NAS_STACK_DIR/logs/queue-cleanup.log 2>&1
+#   0 2 * * 4 /volume1/docker/arr-stack/scripts/queue-cleanup.sh --apply >> /volume1/docker/arr-stack/logs/queue-cleanup.log 2>&1
+#   (cron needs the full path: change /volume1/docker/arr-stack to yours)
 #
 # Prerequisites:
 #   - Sonarr and Radarr running and accessible on localhost
@@ -23,15 +24,20 @@ set -euo pipefail
 # What gets removed:
 #   - Downloads stalled with no connections
 #   - Torrents stuck downloading metadata
-#   - Failed imports (completed but can't import)
+#   - Failed imports (completed but can't import, for over 24 hours)
 #   - Downloads with errors (missing files, not available, etc.)
 #   - Items at 0% progress for more than 24 hours
 #
 # What is NEVER removed:
-#   - Items with any download progress (even if slow)
+#   - Downloads that are still making progress, however slow. A part-finished
+#     one goes only once it has been stalled for over 24 hours.
 #   - Healthy downloads (trackedDownloadStatus == "ok" with progress)
 #   - Downloads waiting for a manual import because Sonarr/Radarr matched
 #     them by ID. These are good files; the report lists them instead.
+#   - Finished downloads that couldn't be imported because of this NAS: a full
+#     disk, a missing folder, permissions. The report lists them instead.
+#
+# Exit status: 1 when a queue could not be read, so nothing was checked there.
 #
 # After removal, a fresh search is triggered for each affected
 # series (Sonarr) or movie (Radarr) to find better-seeded releases.
@@ -112,7 +118,8 @@ NOTICE_FILE=$(mktemp)
 trap 'rm -f "$NOTICE_FILE"' EXIT
 
 # --- Main cleanup logic (python3 for JSON processing) ---
-python3 - "$APPLY" "$VERBOSE" "$SONARR_KEY" "$RADARR_KEY" "$NOTICE_FILE" "$NAS_STACK_DIR" << 'PYEOF'
+PY_STATUS=0
+python3 - "$APPLY" "$VERBOSE" "$SONARR_KEY" "$RADARR_KEY" "$NOTICE_FILE" "$NAS_STACK_DIR" << 'PYEOF' || PY_STATUS=$?
 import json, re, sys, subprocess, time
 from datetime import datetime, timezone
 
@@ -146,6 +153,8 @@ if RADARR_KEY:
 total_removed = 0
 total_searches = 0
 waiting = []  # (app, title) left for a manual import
+local_faults = []  # (app, title, reason) this NAS could not import
+unread = []  # apps whose queue could not be read
 
 def api_get(port, path, key):
     url = f"http://localhost:{port}{path}"
@@ -153,13 +162,21 @@ def api_get(port, path, key):
         url += f"&apikey={key}"
     else:
         url += f"?apikey={key}"
-    result = subprocess.run(
-        ["curl", "-s", "-f", url],
-        capture_output=True, text=True, timeout=30
-    )
-    if result.returncode != 0:
+    # None for any failure: no answer, an error status, or a page that isn't JSON
+    try:
+        result = subprocess.run(
+            ["curl", "-s", "-f", url],
+            capture_output=True, text=True, timeout=30
+        )
+        return json.loads(result.stdout) if result.returncode == 0 else None
+    except (ValueError, subprocess.TimeoutExpired):
         return None
-    return json.loads(result.stdout)
+
+def curl_ok(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=30).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 def api_delete(port, path, key):
     url = f"http://localhost:{port}{path}"
@@ -167,21 +184,17 @@ def api_delete(port, path, key):
         url += f"&apikey={key}"
     else:
         url += f"?apikey={key}"
-    result = subprocess.run(
-        ["curl", "-s", "-f", "-X", "DELETE", url],
-        capture_output=True, text=True, timeout=30
+    return curl_ok(
+        ["curl", "-s", "-f", "-X", "DELETE", url]
     )
-    return result.returncode == 0
 
 def api_post_json(port, path, key, data):
     url = f"http://localhost:{port}{path}?apikey={key}"
-    result = subprocess.run(
+    return curl_ok(
         ["curl", "-s", "-f", "-X", "POST",
          "-H", "Content-Type: application/json",
-         "-d", json.dumps(data), url],
-        capture_output=True, text=True, timeout=30
+         "-d", json.dumps(data), url]
     )
-    return result.returncode == 0
 
 # How long a download may sit stalled before the sweep removes it. Long enough
 # that a torrent briefly losing its peers is left alone, short enough that a
@@ -221,6 +234,23 @@ def needs_manual_import(record):
                for sm in record.get("statusMessages", [])
                for m in sm.get("messages", []))
 
+# What Sonarr and Radarr say when the import failed on this machine's side. The
+# download is fine and they retry it themselves, so removing and blocklisting
+# it would throw a good file away because, say, the disk was full.
+LOCAL_FAULT = re.compile(
+    r"free space|root folder missing|permission|access to the path|access denied"
+    r"|recycle bin|not a valid local path|remote path mapping|not accessible"
+    r"|path does not exist|locked file|disk full|no space left|read-only file system"
+    r"|^failed to import (episode|movie)\b(?!.*destination already exists)", re.IGNORECASE)
+
+def local_fault(record):
+    """The message naming a fault on this NAS, or None."""
+    if record.get("trackedDownloadState") not in ("importBlocked", "importPending", "importing"):
+        return None
+    messages = [m for sm in record.get("statusMessages", []) for m in sm.get("messages", [])]
+    messages.append(record.get("errorMessage") or "")
+    return next((m for m in messages if LOCAL_FAULT.search(m)), None)
+
 def is_stuck(record):
     """Determine if a queue record is stuck and should be removed."""
     status = record.get("status", "")
@@ -257,6 +287,10 @@ def is_stuck(record):
 
     # Import blocked (already imported, not an upgrade, etc.)
     if tracked_state == "importBlocked":
+        # Give Sonarr and Radarr, which keep retrying these, a day first
+        age = item_age_hours(record)
+        if age is not None and age <= STALL_GRACE_HOURS:
+            return None, None
         msgs = []
         for sm in record.get("statusMessages", []):
             msgs.extend(sm.get("messages", []))
@@ -335,6 +369,7 @@ for svc in SERVICES:
         data = api_get(svc["port"], f"/api/v3/queue?page={page}&pageSize=50", svc["key"])
         if data is None:
             print(f"  ✗ Failed to fetch queue")
+            unread.append(svc["name"])
             break
         records = data.get("records", [])
         all_records.extend(records)
@@ -343,6 +378,9 @@ for svc in SERVICES:
             break
         page += 1
 
+    if svc["name"] in unread:
+        # Part of a queue is no basis for removing anything
+        continue
     print(f"  Queue size: {len(all_records)} items")
 
     stuck_items = []
@@ -353,6 +391,14 @@ for svc in SERVICES:
             if entry not in waiting:
                 waiting.append(entry)
                 print(f"  - Left for manual import: {entry[1][:70]}")
+            continue
+        fault = local_fault(record)
+        if fault:
+            entry = (svc["name"], record.get("title", "unknown"), fault.rstrip("."))
+            if entry not in local_faults:
+                local_faults.append(entry)
+                print(f"  - Left alone, this NAS could not import it: {entry[1][:70]}")
+                print(f"    Reason: {fault}")
             continue
         reason_type, reason_msg = is_stuck(record)
         if reason_type:
@@ -433,6 +479,10 @@ if not APPLY and total_removed > 0:
     print("Run with --apply to actually remove stuck items")
 if waiting:
     print(f"Left for manual import: {len(waiting)} (Activity → Queue in Sonarr/Radarr)")
+if local_faults:
+    print(f"Left because this NAS could not import them: {len(local_faults)}")
+if unread:
+    print(f"NOT CHECKED: {', '.join(unread)} (its queue could not be read)")
 
 # The weekly report. A download still waiting for a manual import is worth a
 # push (warning); anything else is a routine note for the HA panel (info).
@@ -454,9 +504,34 @@ else:
         "message": f"Weekly queue cleanup completed. Check {NAS_STACK_DIR}/logs/queue-cleanup.log for details.",
         "level": "info",
     }
+if local_faults:
+    n = len(local_faults)
+    text = (f"{n} finished {'download' if n == 1 else 'downloads'} could not be imported because of "
+            f"the NAS, and {'was' if n == 1 else 'were'} left alone: "
+            + "; ".join(f"{t} ({why})" for _, t, why in local_faults[:3])
+            + (f"; and {n - 3} more" if n > 3 else "")
+            + ". Check free space, folder permissions and that the media folder is there.")
+    if waiting:
+        notice["message"] += " " + text
+    else:
+        notice = {"title": f"The NAS could not import {n} {'download' if n == 1 else 'downloads'}",
+                  "message": text, "level": "warning"}
+if unread:
+    text = f"The weekly cleanup could not read the queue in {' or '.join(unread)}, so nothing was checked there."
+    if waiting or local_faults:
+        notice["message"] += " " + text
+    else:
+        notice = {"title": "Queue cleanup could not run", "message": text + " Check that it is running.",
+                  "level": "warning"}
 with open(NOTICE_FILE, "w") as f:
     json.dump(notice, f, ensure_ascii=False)
+sys.exit(3 if unread else 0)
 PYEOF
+
+# 3 means a queue could not be read; anything else is a crash before the notice
+if [[ "$PY_STATUS" -ne 0 && "$PY_STATUS" -ne 3 ]]; then
+  echo '{"title":"Queue cleanup could not run","message":"The weekly cleanup stopped with an error. See logs/queue-cleanup.log in the stack folder.","level":"warning"}' > "$NOTICE_FILE"
+fi
 
 # --- Optional: HA webhook notification ---
 if $APPLY && [[ -n "${HA_WEBHOOK_URL:-}" ]]; then
@@ -473,3 +548,5 @@ if [[ -f "$LOG_FILE" ]]; then
     tail -n "$MAX_LOG_LINES" "$LOG_FILE" > "$TMPLOG" && mv "$TMPLOG" "$LOG_FILE"
   fi
 fi
+
+if [[ "$PY_STATUS" -ne 0 ]]; then exit 1; fi

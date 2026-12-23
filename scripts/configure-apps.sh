@@ -27,6 +27,11 @@
 #                      SABNZBD_PORT its host port (default 8082, which gluetun
 #                      publishes, so it can't be read from the container). Pair
 #                      with `--only sabnzbd`.
+#   QBIT_PASSWORD      Your qBittorrent password. Read from .env when unset. Given
+#                      here, it also replaces the one stored in Sonarr, Radarr
+#                      or Prowlarr if that no longer works.
+#   QBIT_USERNAME      Your qBittorrent username (default: QBIT_USER in .env,
+#                      else admin).
 #   HA_WEBHOOK_URL     The Home Assistant webhook Bazarr's notifications are
 #                      pointed at (docs/HOME-ASSISTANT.md). Read from .env
 #                      when unset; with neither, they are left alone.
@@ -45,17 +50,18 @@
 #
 # Safe to re-run: The script is idempotent — it skips anything already
 # configured and only applies missing settings. You can run it as many
-# times as needed without side effects.
+# times as needed.
 #
 # Prerequisites:
 #   - Docker available and containers running
-#   - python3 available (for JSON parsing)
+#   - python3 and curl available
 #   - Run on the NAS (not your dev machine)
 #
 # What stays manual after this script:
 #   - Jellyfin: initial wizard, libraries, hardware transcoding
-#   - qBittorrent: change default password
-#   - Prowlarr: add indexers (user-specific credentials)
+#   - qBittorrent: set your own password, before running this
+#   - Prowlarr: add indexers (user-specific credentials), with the tag
+#     flaresolverr on each one behind Cloudflare
 #   - Seerr: initial Jellyfin login + service connections (the metadata
 #     provider is set here; see configure_seerr)
 #   - SABnzbd: usenet provider credentials + folder config
@@ -66,6 +72,8 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/configure-helpers.sh"
+# shellcheck disable=SC2034  # read by env_value() in lib/configure-helpers.sh
+ENV_FILE="${SCRIPT_DIR}/../.env"
 
 # ============================================
 # Globals
@@ -99,7 +107,11 @@ SEERR_API_KEY=""
 SEERR_CONTAINER="${SEERR_CONTAINER:-seerr}"
 SEERR_PORT="${SEERR_PORT:-}"   # read from the container in configure_seerr unless set
 QBIT_USERNAME="${QBIT_USERNAME:-}"
+QBIT_USERNAME_GIVEN=false      # set by the user, here or in .env
 QBIT_PASSWORD="${QBIT_PASSWORD:-}"
+QBIT_PASSWORD_GIVEN=false      # set in the environment, for this run
+QBIT_PASSWORD_TEMPORARY=false  # qBittorrent's own, from its log
+if [[ -n "$QBIT_PASSWORD" ]]; then QBIT_PASSWORD_GIVEN=true; fi
 
 # ============================================
 # Parse arguments
@@ -153,10 +165,18 @@ if ! command -v docker &>/dev/null; then
     exit 1
 fi
 
-# Detect NAS IP
+for tool in python3 curl; do
+    if ! command -v "$tool" &>/dev/null; then
+        echo "ERROR: $tool not found. This script needs it: install it on the NAS, then re-run."
+        exit 1
+    fi
+done
+
+# Detect NAS IP. Some NAS systems have no `hostname -I`; .env has it too.
 NAS_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+if [[ -z "$NAS_IP" ]]; then NAS_IP=$(env_value NAS_IP); fi
 if [[ -z "$NAS_IP" ]]; then
-    echo "ERROR: Could not detect NAS IP"
+    echo "ERROR: Could not detect NAS IP. Set NAS_IP in .env, then re-run."
     exit 1
 fi
 log "NAS IP: $NAS_IP"
@@ -168,7 +188,7 @@ echo ""
 
 # Check key containers are running
 case "$ONLY" in
-    "")            REQUIRED_CONTAINERS="gluetun qbittorrent sonarr radarr prowlarr ${BAZARR_CONTAINER}" ;;
+    "")            REQUIRED_CONTAINERS="gluetun qbittorrent sonarr radarr prowlarr" ;;
     sonarr|radarr) REQUIRED_CONTAINERS="gluetun qbittorrent $ONLY" ;;   # they test their download client on save
     bazarr)        REQUIRED_CONTAINERS="${BAZARR_CONTAINER} sonarr radarr" ;;   # it wires Bazarr to both, and needs their keys
     pihole)        REQUIRED_CONTAINERS="pihole" ;;
@@ -210,11 +230,19 @@ if grep -qx "$SABNZBD_CONTAINER" <<< "$RUNNING_CONTAINERS"; then
     SABNZBD_RUNNING=true
 fi
 
-# Seerr is optional in the same way: a stack that dropped it is left alone by
-# a full run, and `--only seerr` insists on the container above.
+# Seerr, Bazarr and Pi-hole are optional in the same way: a stack that dropped
+# one is left alone by a full run, and `--only` insists on the container above.
 SEERR_RUNNING=false
 if grep -qx "$SEERR_CONTAINER" <<< "$RUNNING_CONTAINERS"; then
     SEERR_RUNNING=true
+fi
+BAZARR_RUNNING=false
+if grep -qx "$BAZARR_CONTAINER" <<< "$RUNNING_CONTAINERS"; then
+    BAZARR_RUNNING=true
+fi
+PIHOLE_RUNNING=false
+if grep -qx pihole <<< "$RUNNING_CONTAINERS"; then
+    PIHOLE_RUNNING=true
 fi
 
 # ============================================
@@ -229,40 +257,43 @@ log "Discovering API keys..."
 # Bazarr's connections; the Prowlarr and Bazarr keys feed their own sections.
 section_wants() { local s; for s in "$@"; do if [[ -z "$ONLY" || "$ONLY" == "$s" ]]; then return 0; fi; done; return 1; }
 
+# The <ApiKey> in an app's config.xml.
+arr_api_key() { docker exec "$1" cat /config/config.xml 2>/dev/null | sed -n 's/.*<ApiKey>\([^<]*\)<.*/\1/p' | head -n 1; }
+
 if section_wants sonarr prowlarr bazarr; then
-    SONARR_API_KEY=$(docker exec sonarr cat /config/config.xml 2>/dev/null | grep -oP '(?<=<ApiKey>)[^<]+' || true)
+    SONARR_API_KEY=$(arr_api_key sonarr)
     if [[ -z "$SONARR_API_KEY" ]]; then
         fail "Could not discover Sonarr API key"
     else
-        info "Sonarr API key: ${SONARR_API_KEY:0:8}..."
+        info "Sonarr API key: found"
     fi
 fi
 
 if section_wants radarr prowlarr bazarr; then
-    RADARR_API_KEY=$(docker exec radarr cat /config/config.xml 2>/dev/null | grep -oP '(?<=<ApiKey>)[^<]+' || true)
+    RADARR_API_KEY=$(arr_api_key radarr)
     if [[ -z "$RADARR_API_KEY" ]]; then
         fail "Could not discover Radarr API key"
     else
-        info "Radarr API key: ${RADARR_API_KEY:0:8}..."
+        info "Radarr API key: found"
     fi
 fi
 
 if section_wants prowlarr; then
-    PROWLARR_API_KEY=$(docker exec prowlarr cat /config/config.xml 2>/dev/null | grep -oP '(?<=<ApiKey>)[^<]+' || true)
+    PROWLARR_API_KEY=$(arr_api_key prowlarr)
     if [[ -z "$PROWLARR_API_KEY" ]]; then
         fail "Could not discover Prowlarr API key"
     else
-        info "Prowlarr API key: ${PROWLARR_API_KEY:0:8}..."
+        info "Prowlarr API key: found"
     fi
 fi
 
-if section_wants bazarr; then
+if section_wants bazarr && $BAZARR_RUNNING; then
     # apikey is on same line as key: "  apikey: abc123"
     BAZARR_API_KEY=$(docker exec "$BAZARR_CONTAINER" grep '^\s*apikey:' /config/config/config.yaml 2>/dev/null | head -1 | sed 's/.*apikey:\s*//' | tr -d ' ' || true)
     if [[ -z "$BAZARR_API_KEY" ]]; then
         fail "Could not discover Bazarr API key"
     else
-        info "Bazarr API key: ${BAZARR_API_KEY:0:8}..."
+        info "Bazarr API key: found"
     fi
 fi
 
@@ -272,7 +303,7 @@ fi
 if section_wants seerr && $SEERR_RUNNING; then
     SEERR_API_KEY=$(json_extract "$(docker exec "$SEERR_CONTAINER" cat /app/config/settings.json 2>/dev/null)" "print(data.get('main', {}).get('apiKey', ''))" || true)
     if [[ -n "$SEERR_API_KEY" ]]; then
-        info "Seerr API key: ${SEERR_API_KEY:0:8}..."
+        info "Seerr API key: found"
     else
         info "Seerr: no API key in its settings.json yet — section will be skipped"
     fi
@@ -282,7 +313,7 @@ fi
 if $SABNZBD_RUNNING; then
     SABNZBD_API_KEY=$(docker exec "$SABNZBD_CONTAINER" grep '^api_key' /config/sabnzbd.ini 2>/dev/null | head -1 | sed 's/^api_key = //' | tr -d ' ' || true)
     if [[ -n "$SABNZBD_API_KEY" ]]; then
-        info "SABnzbd API key: ${SABNZBD_API_KEY:0:8}..."
+        info "SABnzbd API key: found"
     fi
 fi
 
@@ -294,23 +325,26 @@ fi
 # deployment that renamed the qBittorrent account failed to authenticate
 # even though the password resolved from .env perfectly well.
 # QBIT_USERNAME is accepted from .env too, so either spelling works.
-if [[ -z "$QBIT_USERNAME" && -f .env ]]; then
-    QBIT_USERNAME=$(grep -E '^QBIT_(USER|USERNAME)=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)
-fi
+if [[ -z "$QBIT_USERNAME" ]]; then QBIT_USERNAME=$(env_value QBIT_USER); fi
+if [[ -z "$QBIT_USERNAME" ]]; then QBIT_USERNAME=$(env_value QBIT_USERNAME); fi
+# shellcheck disable=SC2034  # read by ensure_download_client
+if [[ -n "$QBIT_USERNAME" ]]; then QBIT_USERNAME_GIVEN=true; fi
 QBIT_USERNAME="${QBIT_USERNAME:-admin}"
 
-# qBittorrent password: env var → .env file → docker logs temp password
-if [[ -z "$QBIT_PASSWORD" && -f .env ]]; then
-    QBIT_PASSWORD=$(grep '^QBIT_PASSWORD=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)
-fi
+# qBittorrent password: env var → .env file → docker logs temp password. The
+# last is enough to set qBittorrent itself up, but never goes into another app:
+# see ensure_download_client.
+if [[ -z "$QBIT_PASSWORD" ]]; then QBIT_PASSWORD=$(env_value QBIT_PASSWORD); fi
 if [[ -z "$QBIT_PASSWORD" ]]; then
-    QBIT_PASSWORD=$(docker logs qbittorrent 2>&1 | grep -oP 'temporary password is provided.*: \K\S+' | tail -1 || true)
+    QBIT_PASSWORD=$(docker logs qbittorrent 2>&1 | sed -n 's/.*temporary password is provided.*: \([^[:space:]]\{1,\}\).*/\1/p' | tail -n 1)
+    # shellcheck disable=SC2034  # read by ensure_download_client
+    if [[ -n "$QBIT_PASSWORD" ]]; then QBIT_PASSWORD_TEMPORARY=true; fi
 fi
 if [[ -z "$QBIT_PASSWORD" ]]; then
     echo ""
     echo "WARNING: Could not find qBittorrent password."
     echo "         Set QBIT_PASSWORD env var if you've changed the default, e.g.:"
-    echo "         QBIT_PASSWORD=mypassword ./scripts/configure-apps.sh"
+    echo "         QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh"
     echo ""
 fi
 
@@ -337,7 +371,11 @@ configure_qbittorrent() {
     # and without it none of the state reads below are possible.
     local http_code
     if ! qbit_auth "$QBIT_URL" "$QBIT_USERNAME" "$QBIT_PASSWORD" "$QBIT_COOKIE"; then
-        fail "qBittorrent: authentication failed (check QBIT_USERNAME/QBIT_PASSWORD)"
+        if $QBIT_PASSWORD_TEMPORARY; then
+            fail "qBittorrent: needs your password. Run: QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh"
+        else
+            fail "qBittorrent: authentication failed (check QBIT_USERNAME/QBIT_PASSWORD)"
+        fi
         return
     fi
 
@@ -362,7 +400,7 @@ configure_qbittorrent() {
             --data-urlencode "savePath=${save_path}" \
             "${QBIT_URL}/api/v2/torrents/createCategory")
 
-        if [[ "$http_code" == "200" ]]; then
+        if [[ "$http_code" =~ ^2 ]]; then
             ok "qBittorrent: created category '${cat_name}' → ${save_path}"
         elif [[ "$http_code" == "409" ]]; then
             skip "qBittorrent: category '${cat_name}'"
@@ -371,7 +409,8 @@ configure_qbittorrent() {
         fi
     done
 
-    # Set preferences (skip if already correct)
+    # Set preferences (skip if already correct). What is enforced and what is
+    # only set on a first run is in qbit_preference_changes.
     local current_prefs
     current_prefs=$(curl -s --connect-timeout 5 --max-time "$API_TIMEOUT" -b "$QBIT_COOKIE" "${QBIT_URL}/api/v2/app/preferences" 2>/dev/null)
 
@@ -384,34 +423,20 @@ configure_qbittorrent() {
     # qBittorrent's exclusion list drops the matching files from the torrent
     # up front, so a poisoned release arrives as a 0-byte no-op instead.
     # See memory: indexer_poisoning_limetorrents (5 poisoned grabs, 2026-09-10).
-    local excluded_names='*.exe\n*.scr\n*.bat\n*.cmd\n*.com\n*.msi\n*.lnk\n*.vbs\n*.ps1\n*.jar'
-
-    if json_extract "$current_prefs" "
-p = data
-if not p.get('auto_tmm_enabled', False): sys.exit(1)
-if p.get('upnp', True): sys.exit(1)
-if not p.get('limit_utp_rate', False): sys.exit(1)
-if not p.get('limit_lan_peers', False): sys.exit(1)
-if p.get('encryption', 0) != 1: sys.exit(1)
-if not p.get('max_inactive_seeding_time_enabled', False): sys.exit(1)
-if p.get('max_inactive_seeding_time', -1) != 30: sys.exit(1)
-if p.get('max_ratio_act', -1) != 0: sys.exit(1)
-if p.get('max_active_downloads', -1) != 5: sys.exit(1)
-if p.get('max_active_torrents', -1) != 10: sys.exit(1)
-if p.get('max_active_uploads', -1) != 5: sys.exit(1)
-if p.get('current_network_interface', '') != 'tun0': sys.exit(1)
-if not p.get('excluded_file_names_enabled', False): sys.exit(1)
-if p.get('excluded_file_names', '') != '${excluded_names}': sys.exit(1)
-"; then
+    #
+    # current_network_interface=tun0 pins BitTorrent traffic to gluetun's
+    # WireGuard tunnel. Without it libtorrent announces from every address in
+    # the shared netns; gluetun's firewall drops the non-tunnel ones with
+    # EPERM, so no announce escapes, no peers are found, and every torrent
+    # stalls at metaDL while the WebUI and usenet both look healthy.
+    # See docs/TROUBLESHOOTING.md -> "Torrents Stall Forever at 0% / metaDL".
+    local prefs
+    prefs=$(qbit_preference_changes "$current_prefs")
+    if [[ -z "$prefs" ]]; then
+        fail "qBittorrent: could not read its preferences"
+    elif [[ "$prefs" == "MATCH" ]]; then
         skip "qBittorrent: preferences"
     else
-        # current_network_interface=tun0 pins BitTorrent traffic to gluetun's
-        # WireGuard tunnel. Without it libtorrent announces from every address in
-        # the shared netns; gluetun's firewall drops the non-tunnel ones with
-        # EPERM, so no announce escapes, no peers are found, and every torrent
-        # stalls at metaDL while the WebUI and usenet both look healthy.
-        # See docs/TROUBLESHOOTING.md -> "Torrents Stall Forever at 0% / metaDL".
-        local prefs='{"auto_tmm_enabled":true,"upnp":false,"limit_utp_rate":true,"limit_lan_peers":true,"encryption":1,"max_inactive_seeding_time_enabled":true,"max_inactive_seeding_time":30,"max_ratio_act":0,"max_active_downloads":5,"max_active_torrents":10,"max_active_uploads":5,"current_network_interface":"tun0","current_interface_address":"","excluded_file_names_enabled":true,"excluded_file_names":"'"${excluded_names}"'"}'
         if $DRY_RUN; then
             http_code=200
         else
@@ -421,8 +446,8 @@ if p.get('excluded_file_names', '') != '${excluded_names}': sys.exit(1)
                 "${QBIT_URL}/api/v2/app/setPreferences")
         fi
 
-        if [[ "$http_code" == "200" ]]; then
-            ok "qBittorrent: set preferences (auto TMM, UPnP off, encryption, stall timeout, concurrent limits, VPN interface binding, executable exclusions)"
+        if [[ "$http_code" =~ ^2 ]]; then
+            ok "qBittorrent: set preferences ($(json_extract "$prefs" "print(', '.join(sorted(data)))"))"
         else
             fail "qBittorrent: set preferences (HTTP $http_code)"
         fi
@@ -444,6 +469,15 @@ configure_sabnzbd() {
 
     local SAB_URL="http://${NAS_IP}:${SABNZBD_PORT}"
 
+    # sab_api name=value...: one call to SABnzbd's API. The key goes in on
+    # standard input, off the command line.
+    sab_api() {
+        local args=() kv
+        for kv in "$@"; do args+=(--data-urlencode "$kv"); done
+        printf '%s' "$SABNZBD_API_KEY" | curl -s --connect-timeout 5 -m 15 -G "${args[@]}" \
+            --data-urlencode "output=json" --data-urlencode "apikey@-" "${SAB_URL}/api" 2>/dev/null || true
+    }
+
     # The `other` category is where anything grabbed from Prowlarr's own search
     # page lands — audiobooks, ISOs, music, whatever is neither TV nor a movie
     # and so has no Sonarr/Radarr path. Its folder is set explicitly: with the
@@ -453,7 +487,7 @@ configure_sabnzbd() {
     # Sonarr/Radarr import from the path SABnzbd reports, not from a folder
     # convention; nothing imports from `other`, so a human has to find it.
     local cats
-    cats=$(curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=categories&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null) || true
+    cats=$(sab_api "mode=get_config" "section=categories")
     local other_ok='sys.exit(0 if any(c.get("name") == "other" and c.get("dir") == "other" for c in data.get("config", {}).get("categories", [])) else 1)'
     if [[ -z "$cats" ]]; then
         fail "SABnzbd: could not read categories"
@@ -464,10 +498,10 @@ configure_sabnzbd() {
     else
         # set_config on an existing name updates it, so this both creates the
         # category and corrects a folder left empty by the earlier version.
-        curl -s --connect-timeout 5 -m 15 -o /dev/null "${SAB_URL}/api?mode=set_config&section=categories&name=other&dir=other&pp=&script=Default&priority=-100&output=json&apikey=${SABNZBD_API_KEY}" || true
+        sab_api "mode=set_config" "section=categories" "name=other" "dir=other" "pp=" "script=Default" "priority=-100" >/dev/null
         # Read back rather than trust the write: set_config answers 200 with the
         # config it holds, whether or not it accepted the change.
-        cats=$(curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=categories&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null) || true
+        cats=$(sab_api "mode=get_config" "section=categories")
         if json_extract "$cats" "$other_ok"; then
             ok "SABnzbd: set category 'other' → <complete_dir>/other"
         else
@@ -483,7 +517,7 @@ configure_sabnzbd() {
     # #99), and sabnzbd.lan through Traefik was refused the same way. Unlike
     # the proxy settings below, set_config changes this one at once.
     local wl wl_missing wl_value
-    sab_whitelist() { curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=misc&keyword=host_whitelist&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null || true; }
+    sab_whitelist() { sab_api "mode=get_config" "section=misc" "keyword=host_whitelist"; }
     local wl_have="m = data['config']['misc']; h = m['host_whitelist']; h = h.split(',') if isinstance(h, str) else h; have = [x.strip() for x in h if x and x.strip()]"
     wl=$(sab_whitelist)
     wl_missing=$(json_extract "$wl" "${wl_have}; need = [n for n in ('gluetun', 'sabnzbd.lan') if n not in [x.lower() for x in have]]; print(' '.join(need) if need else 'MATCH')")
@@ -495,10 +529,7 @@ configure_sabnzbd() {
         ok "SABnzbd: add ${wl_missing} to host_whitelist"
     else
         wl_value=$(json_extract "$wl" "${wl_have}; print(','.join(have + '${wl_missing}'.split()))")
-        curl -s --connect-timeout 5 -m 15 -o /dev/null -G "${SAB_URL}/api" \
-            --data-urlencode "mode=set_config" --data-urlencode "section=misc" \
-            --data-urlencode "keyword=host_whitelist" --data-urlencode "value=${wl_value}" \
-            --data-urlencode "output=json" --data-urlencode "apikey=${SABNZBD_API_KEY}" || true
+        sab_api "mode=set_config" "section=misc" "keyword=host_whitelist" "value=${wl_value}" >/dev/null
         # Read back, as for the category: set_config answers 200 either way.
         wl=$(sab_whitelist)
         if [[ "$(json_extract "$wl" "${wl_have}; need = [n for n in ('gluetun', 'sabnzbd.lan') if n not in [x.lower() for x in have]]; print(' '.join(need) if need else 'MATCH')")" == "MATCH" ]]; then
@@ -523,7 +554,7 @@ configure_sabnzbd() {
     # whenever a setting changes. That restarts SABnzbd once; its queue resumes.
     local traefik_ip="172.20.0.2"   # docker-compose.traefik.yml, networks.arr-stack
     local misc xff_ok cfg_mount edited=true
-    sab_misc() { curl -s --connect-timeout 5 -m 15 "${SAB_URL}/api?mode=get_config&section=misc&output=json&apikey=${SABNZBD_API_KEY}" 2>/dev/null || true; }
+    sab_misc() { sab_api "mode=get_config" "section=misc"; }
     local has_misc="sys.exit(0 if 'verify_xff_header' in data.get('config', {}).get('misc', {}) else 1)"
     xff_ok="m = data.get('config', {}).get('misc', {}); sys.exit(0 if m.get('verify_xff_header') in (True, 1, '1') and '${traefik_ip}' in (m.get('xff_trusted_hosts') or []) else 1)"
     misc=$(sab_misc)
@@ -612,49 +643,36 @@ configure_prowlarr() {
 
     if ! wait_for_service "Prowlarr" "${BASE}/api/v1/health"; then return; fi
 
-    # FlareSolverr proxy
-    local proxies
-    proxies=$(api_get "${BASE}/api/v1/indexerProxy" "$AUTH") || true
-    if json_extract "$proxies" "sys.exit(0 if any(p.get('name','').lower() == 'flaresolverr' for p in data) else 1)"; then
-        skip "Prowlarr: FlareSolverr proxy"
-    else
-        local fs_payload='{"name":"FlareSolverr","implementation":"FlareSolverr","configContract":"FlareSolverrSettings","fields":[{"name":"host","value":"http://localhost:8191"},{"name":"requestTimeout","value":60}],"tags":[]}'
-        if api_post "${BASE}/api/v1/indexerProxy" "application/json" "$fs_payload" "$AUTH" >/dev/null; then
-            ok "Prowlarr: added FlareSolverr proxy"
-        else
-            fail "Prowlarr: add FlareSolverr proxy"
-        fi
-    fi
+    ensure_flaresolverr_proxy "$BASE" "$AUTH"
 
     # Applications: Sonarr and Radarr. Both live on the bridge with static IPs
     # (docker-compose.arr-stack.yml), and Prowlarr is inside gluetun's namespace
     # where DNS is Pi-hole and cannot resolve container names — so the app URL
     # is the IP, and the URL Sonarr/Radarr use to call back is gluetun's name.
-    # `localhost` on either side reaches nothing (docs/MIGRATION-arr-off-vpn.md).
+    # `localhost` on either side reaches nothing (docs/UPGRADING.md, v1.7.22 → v1.7.23).
     local apps
     apps=$(api_get "${BASE}/api/v1/applications" "$AUTH") || true
 
-    local arr_name arr_port arr_ip arr_categories
+    local arr_name arr_key arr_port arr_ip arr_categories resp
     for arr_name in Sonarr Radarr; do
-        local key_var="${arr_name^^}_API_KEY"
-        local arr_key="${!key_var}"
         if [[ "$arr_name" == "Sonarr" ]]; then
+            arr_key="$SONARR_API_KEY"
             arr_port=8989; arr_ip=172.20.0.10; arr_categories="[5000, 5010, 5020, 5030, 5040, 5045, 5050, 5060, 5070, 5080]"
         else
+            arr_key="$RADARR_API_KEY"
             arr_port=7878; arr_ip=172.20.0.11; arr_categories="[2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080]"
         fi
 
-        local name_lower="${arr_name,,}"
-        if json_extract "$apps" "sys.exit(0 if any(a.get('name','').lower() == '${name_lower}' for a in data) else 1)"; then
+        if json_extract "$apps" "sys.exit(0 if any(a.get('name','').lower() == '${arr_name}'.lower() for a in data) else 1)"; then
             skip "Prowlarr: ${arr_name} application"
         elif [[ -z "$arr_key" ]]; then
             fail "Prowlarr: add ${arr_name} (no ${arr_name} API key)"
         else
             local app_payload="{\"name\":\"${arr_name}\",\"syncLevel\":\"fullSync\",\"implementation\":\"${arr_name}\",\"configContract\":\"${arr_name}Settings\",\"fields\":[{\"name\":\"prowlarrUrl\",\"value\":\"http://gluetun:9696\"},{\"name\":\"baseUrl\",\"value\":\"http://${arr_ip}:${arr_port}\"},{\"name\":\"apiKey\",\"value\":\"${arr_key}\"},{\"name\":\"syncCategories\",\"value\":${arr_categories}}],\"tags\":[]}"
-            if api_post "${BASE}/api/v1/applications" "application/json" "$app_payload" "$AUTH" >/dev/null; then
+            if resp=$(api_post "${BASE}/api/v1/applications" "application/json" "$app_payload" "$AUTH"); then
                 ok "Prowlarr: added ${arr_name} application"
             else
-                fail "Prowlarr: add ${arr_name} application"
+                fail "Prowlarr: add ${arr_name} application$(api_reason "$resp")"
             fi
         fi
     done
@@ -667,76 +685,11 @@ configure_prowlarr() {
     # History (found the hard way, 2026-09-10). Prowlarr shares gluetun's
     # namespace, so both clients are `localhost` — unlike Sonarr/Radarr, which
     # sit on the bridge and must go via `gluetun:PORT`.
-    local dl_clients
-    dl_clients=$(api_get "${BASE}/api/v1/downloadclient" "$AUTH") || true
-
-    if json_extract "$dl_clients" "sys.exit(0 if any(c.get('name','').lower() == 'qbittorrent' for c in data) else 1)"; then
-        skip "Prowlarr: qBittorrent download client"
-    else
-        local pq_payload
-        pq_payload=$(cat <<PQ_JSON
-{
-    "enable": true,
-    "protocol": "torrent",
-    "priority": 1,
-    "name": "qBittorrent",
-    "implementation": "QBittorrent",
-    "configContract": "QBittorrentSettings",
-    "categories": [],
-    "tags": [],
-    "fields": [
-        {"name": "host", "value": "localhost"},
-        {"name": "port", "value": 8085},
-        {"name": "username", "value": "${QBIT_USERNAME}"},
-        {"name": "password", "value": "${QBIT_PASSWORD}"},
-        {"name": "category", "value": "other"},
-        {"name": "priority", "value": 0},
-        {"name": "initialState", "value": 0},
-        {"name": "sequentialOrder", "value": false},
-        {"name": "firstAndLast", "value": false},
-        {"name": "contentLayout", "value": 0}
-    ]
-}
-PQ_JSON
-)
-        if api_post "${BASE}/api/v1/downloadclient" "application/json" "$pq_payload" "$AUTH" >/dev/null; then
-            ok "Prowlarr: added qBittorrent download client (search-page grabs → category 'other')"
-        else
-            fail "Prowlarr: add qBittorrent download client"
-        fi
-    fi
-
+    ensure_download_client "${BASE}/api/v1" "$AUTH" "Prowlarr" qBittorrent \
+        '{"host":"localhost","port":8085,"category":"other","priority":0,"initialState":0,"sequentialOrder":false,"firstAndLast":false,"contentLayout":0}'
     if $SABNZBD_RUNNING && [[ -n "$SABNZBD_API_KEY" ]]; then
-        if json_extract "$dl_clients" "sys.exit(0 if any(c.get('name','').lower() == 'sabnzbd' for c in data) else 1)"; then
-            skip "Prowlarr: SABnzbd download client"
-        else
-            local ps_payload
-            ps_payload=$(cat <<PS_JSON
-{
-    "enable": true,
-    "protocol": "usenet",
-    "priority": 1,
-    "name": "SABnzbd",
-    "implementation": "Sabnzbd",
-    "configContract": "SabnzbdSettings",
-    "categories": [],
-    "tags": [],
-    "fields": [
-        {"name": "host", "value": "localhost"},
-        {"name": "port", "value": 8080},
-        {"name": "apiKey", "value": "${SABNZBD_API_KEY}"},
-        {"name": "category", "value": "other"},
-        {"name": "priority", "value": -100}
-    ]
-}
-PS_JSON
-)
-            if api_post "${BASE}/api/v1/downloadclient" "application/json" "$ps_payload" "$AUTH" >/dev/null; then
-                ok "Prowlarr: added SABnzbd download client (search-page grabs → category 'other')"
-            else
-                fail "Prowlarr: add SABnzbd download client"
-            fi
-        fi
+        ensure_download_client "${BASE}/api/v1" "$AUTH" "Prowlarr" SABnzbd \
+            '{"host":"localhost","port":8080,"category":"other","priority":-100}'
     fi
 }
 
@@ -906,10 +859,11 @@ print(' '.join(diff) if diff else 'MATCH')")
     # comparison itself broke (bad JSON, python error) — that is reported as a
     # failure, never as a silent skip.
     local conn_state
-    conn_state=$(json_extract "$settings" "
+    conn_state=$(SONARR_KEY="$SONARR_API_KEY" RADARR_KEY="$RADARR_API_KEY" json_extract "$settings" "
+import os
 want = {
-    'sonarr': {'ip': '''${sonarr_host}''', 'port': ${sonarr_port}, 'base_url': '', 'ssl': False, 'apikey': '''${SONARR_API_KEY}'''},
-    'radarr': {'ip': '''${radarr_host}''', 'port': ${radarr_port}, 'base_url': '', 'ssl': False, 'apikey': '''${RADARR_API_KEY}'''},
+    'sonarr': {'ip': '''${sonarr_host}''', 'port': ${sonarr_port}, 'base_url': '', 'ssl': False, 'apikey': os.environ['SONARR_KEY']},
+    'radarr': {'ip': '''${radarr_host}''', 'port': ${radarr_port}, 'base_url': '', 'ssl': False, 'apikey': os.environ['RADARR_KEY']},
 }
 general = data.get('general', {})
 diff = []
@@ -1052,9 +1006,7 @@ print(' '.join(missing) if missing else 'MATCH')")
     # way the stack's scripts read it: the environment, else .env. See
     # ensure_bazarr_ha_notifier in lib/configure-helpers.sh.
     local ha_webhook="${HA_WEBHOOK_URL:-}"
-    if [[ -z "$ha_webhook" && -f .env ]]; then
-        ha_webhook=$(sed -n 's/^HA_WEBHOOK_URL=//p' .env | tail -n 1 | tr -d "\"'")
-    fi
+    if [[ -z "$ha_webhook" ]]; then ha_webhook=$(env_value HA_WEBHOOK_URL); fi
     if [[ -z "$ha_webhook" ]]; then
         info "Bazarr: notifications — HA_WEBHOOK_URL is not set, none configured (docs/HOME-ASSISTANT.md)"
     else
@@ -1197,9 +1149,9 @@ if want_section radarr; then
     echo ""
 fi
 if want_section prowlarr; then configure_prowlarr; echo ""; fi
-if want_section bazarr; then configure_bazarr; echo ""; fi
+if want_section bazarr && $BAZARR_RUNNING; then configure_bazarr; echo ""; fi
 if want_section seerr && $SEERR_RUNNING; then configure_seerr; echo ""; fi
-if want_section pihole; then configure_pihole; fi
+if want_section pihole && $PIHOLE_RUNNING; then configure_pihole; fi
 
 # ============================================
 # Summary
@@ -1222,8 +1174,8 @@ fi
 echo ""
 echo "Remaining manual steps:"
 echo "  1. Jellyfin: initial wizard, libraries, hardware transcoding"
-echo "  2. qBittorrent: change default password (Tools → Options → Web UI)"
-echo "  3. Prowlarr: add indexers (torrent/Usenet)"
+echo "  2. qBittorrent: set your own password if you haven't (Tools → Options → WebUI), then re-run with QBIT_PASSWORD='yourpassword'"
+echo "  3. Prowlarr: add indexers (torrent/Usenet); put the tag flaresolverr on each one behind Cloudflare"
 echo "  4. Seerr: setup wizard (sign in with Jellyfin, libraries, Radarr/Sonarr), then re-run with --only seerr"
 if $SABNZBD_RUNNING; then
     echo "  5. SABnzbd: usenet provider credentials"

@@ -454,3 +454,97 @@ mutate_one_line() {
     assert_failure 1
     assert_line "FAIL no file defines the arr-stack network (only external references), so nothing was checked"
 }
+
+# --- Settings that are easy to lose and silent when they go -------------------
+
+# service_json FILE SERVICE PYTHON-EXPRESSION (s = the rendered service)
+# Extra VAR=value arguments are set in the environment, which beats --env-file.
+service_json() {
+    local file="$1" svc="$2" expr="$3"
+    shift 3
+    env "$@" docker compose -f "$REPO_ROOT/$file" --env-file "$TEST_DIR/fixtures/.env.test" \
+        config --format json \
+        | python3 -c "import json,sys; s=json.load(sys.stdin)['services']['$svc']; print($expr)"
+}
+
+@test "root supervisors that stop an app running as another user have KILL" {
+    # cap_drop: ALL takes away root's right to signal another user's process.
+    # Without KILL the stop request is refused: these apps are killed outright,
+    # and gluetun waits forever for the OpenVPN it is trying to restart.
+    require_arch_tools
+    local svc missing=""
+    for svc in gluetun pihole qbittorrent sabnzbd sonarr prowlarr radarr bazarr; do
+        [[ "$(service_json docker-compose.arr-stack.yml "$svc" "'KILL' in s['cap_add']")" == "True" ]] \
+            || missing+=" $svc"
+    done
+    [[ -z "$missing" ]] || fail "no KILL in cap_add:$missing"
+}
+
+@test "cloudflared's healthcheck asks its own metrics server for a live connection" {
+    require_arch_tools
+    local addr
+    addr=$(service_json docker-compose.cloudflared.yml cloudflared \
+        "s['command'][s['command'].index('--metrics')+1]")
+    [[ -n "$addr" ]]
+    run service_json docker-compose.cloudflared.yml cloudflared "' '.join(s['healthcheck']['test'])"
+    assert_output "CMD cloudflared tunnel --metrics $addr ready"
+}
+
+@test "duc measures /volume1 unless DUC_SCAN_PATH names another folder" {
+    require_arch_tools
+    local mounts="' '.join(v['source']+':'+v['target'] for v in s['volumes'])"
+    run service_json docker-compose.utilities.yml duc "$mounts"
+    assert_output --partial "/volume1:/scan/volume1 "
+    run service_json docker-compose.utilities.yml duc "$mounts" DUC_SCAN_PATH=/srv/data
+    assert_output --partial "/srv/data:/scan/srv/data "
+    refute_output --partial "volume1"
+}
+
+@test "traefik believes forwarded addresses from cloudflared, and only from it" {
+    require_arch_tools
+    local ip
+    ip=$(service_json docker-compose.cloudflared.yml cloudflared "s['networks']['arr-stack']['ipv4_address']")
+    [[ -n "$ip" ]]
+    run awk '/^ *#/{next} /^    forwardedHeaders:/{f=1;next} f&&/^    [a-zA-Z]|^[a-zA-Z]/{exit} f&&NF' \
+        "$REPO_ROOT/traefik/traefik.yml.example"
+    assert_output "      trustedIPs:
+        - \"$ip/32\""
+}
+
+# qbit_wait TUNNEL_AT: run qbittorrent's rendered start-up script on a stubbed
+# clock, with the tunnel up from second TUNNEL_AT. The plain route always works,
+# as it does at boot before gluetun raises its firewall.
+qbit_wait() {
+    require_arch_tools
+    local bin="$BATS_TEST_TMPDIR/bin" script
+    mkdir -p "$bin"
+    echo 0 > "$BATS_TEST_TMPDIR/clock"
+    script=$(service_json docker-compose.arr-stack.yml qbittorrent "s['entrypoint'][2].replace('\$\$', '\$')")
+    printf '#!/bin/bash\ncat "%s"\n' "$BATS_TEST_TMPDIR/clock" > "$bin/cut"
+    printf '#!/bin/bash\necho $(($(cat "%s") + $1)) > "%s"\n' "$BATS_TEST_TMPDIR/clock" "$BATS_TEST_TMPDIR/clock" > "$bin/sleep"
+    cat > "$bin/curl" <<STUB
+#!/bin/bash
+[[ " \$* " == *" --interface tun0 "* ]] || { echo "LEAK: went out by the plain route"; exit 0; }
+[ "\$(cat "$BATS_TEST_TMPDIR/clock")" -ge $1 ]
+STUB
+    chmod +x "$bin"/*
+    PATH="$bin:$PATH" run sh -c "${script/exec \/init/echo started}"
+}
+
+@test "qbittorrent waits for the tunnel, never the plain route, and starts in the end" {
+    qbit_wait 90
+    assert_success
+    refute_output --partial "LEAK"
+    assert_output --partial "waited 90s for the tunnel"
+    assert_output --partial "started"
+
+    qbit_wait 100000
+    assert_success
+    refute_output --partial "LEAK"
+    assert_output --partial "no way out by the tunnel after 3 minutes; starting anyway"
+    assert_output --partial "started"
+}
+
+@test ".env.example makes compose refuse --remove-orphans" {
+    grep -qx 'COMPOSE_IGNORE_ORPHANS=true' "$REPO_ROOT/.env.example"
+}

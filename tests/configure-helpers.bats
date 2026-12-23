@@ -936,3 +936,271 @@ stub_arr() {
     refute_output --partial "EXAMPLEKEY"
     assert_output --partial "apikey=***&output=json]"
 }
+
+# ---- Secrets -----------------------------------------------------------------
+
+@test "api_post: headers and body reach curl on standard input, quoted so they arrive whole" {
+    curl() { echo "$*" >> "$CALLS"; cat > "$BATS_TEST_TMPDIR/config"; printf '{}\n200'; }
+    run api_post "http://x/y" "application/json" '{"a":"q\"b\\c"}' "X-Api-Key: EXAMPLEKEY"
+    assert_success
+    run grep -E 'EXAMPLEKEY|"a"' "$CALLS"
+    assert_output ''
+    run cat "$BATS_TEST_TMPDIR/config"
+    assert_line 'header = "X-Api-Key: EXAMPLEKEY"'
+    assert_line 'data-raw = "{\"a\":\"q\\\"b\\\\c\"}"'
+}
+
+@test "verbose masks keys and passwords, in a URL or in what an app quotes back" {
+    VERBOSE=true
+    run verbose 'GET http://x/api?mode=queue&apikey=EXAMPLEKEY&output=json {"attemptedValue": "EXAMPLEPASSWORD", "errorMessage": "no"}'
+    refute_output --partial EXAMPLE
+    assert_output --partial 'output=json'
+    assert_output --partial '"errorMessage": "no"'
+}
+
+@test "env_value: last line wins; quotes, comments and Windows line ends go" {
+    ENV_FILE="$BATS_TEST_TMPDIR/env"
+    printf 'A=one\nA=two # note\nB="has # and spaces"\r\nC='"'"'a"b'"'"'\nD=p#q\n' > "$ENV_FILE"
+    run env_value A; assert_output 'two'
+    run env_value B; assert_output 'has # and spaces'
+    run env_value C; assert_output 'a"b'
+    run env_value D; assert_output 'p#q'
+    run env_value MISSING; assert_success; assert_output ''
+}
+
+# ---- An app that answers by path ----------------------------------------------
+#
+# stub_app: GETs answer from GET_<last path part>, a download-client test
+# succeeds unless its body matches TEST_FAILS, and every write is recorded in
+# $CALLS as "POST|PUT <url> <body>".
+stub_app() {
+    TEST_FAILS="${TEST_FAILS:-NOTHING}"; TEST_ANSWER='[{"errorMessage":"Authentication failure","isWarning":false}]'
+    api_get() { local v="GET_${1##*/}"; [[ -n "${!v:-}" ]] || return 1; echo "${!v}"; }
+    api_post() {
+        echo "POST $1 $3" >> "$CALLS"
+        if [[ "$1" == */test && "$3" == *"$TEST_FAILS"* ]]; then echo "$TEST_ANSWER"; return 1; fi
+        echo '{"id":7}'
+    }
+    api_put() { echo "PUT $1 $3" >> "$CALLS"; echo '{}'; }
+}
+
+# ---- ensure_delay_profile ------------------------------------------------------
+
+DEFAULT_DELAY='{"enableUsenet":true,"enableTorrent":true,"preferredProtocol":"usenet","usenetDelay":0,"torrentDelay":0,"order":2147483647,"tags":[],"id":1}'
+
+@test "ensure_delay_profile: the default profile gets the 30-minute torrent delay" {
+    GET_delayprofile="[$DEFAULT_DELAY]"; stub_app
+    run ensure_delay_profile "http://x" "K: k" "Sonarr"
+    assert_output --partial "✓ Sonarr: set delay profile"
+    run cat "$CALLS"
+    assert_output --partial 'PUT http://x/api/v3/delayprofile/1 '
+    assert_output --partial '"torrentDelay": 30'
+    assert_output --partial '"order": 2147483647'
+}
+
+@test "ensure_delay_profile: any other choice is left alone, and said" {
+    local edit
+    for edit in 's/"torrentDelay":0/"torrentDelay":60/' 's/"usenetDelay":0/"usenetDelay":10/' \
+                's/:"usenet"/:"torrent"/' 's/"enableTorrent":true/"enableTorrent":false/'; do
+        GET_delayprofile="[$(sed "$edit" <<< "$DEFAULT_DELAY")]"; stub_app
+        run ensure_delay_profile "http://x" "K: k" "Sonarr"
+        assert_output --partial "left as you set it"
+    done
+    run cat "$CALLS"
+    assert_output ''
+}
+
+@test "ensure_delay_profile: already 0 and 30 is a skip; unreadable is a ✗" {
+    GET_delayprofile="[$(sed 's/"torrentDelay":0/"torrentDelay":30/' <<< "$DEFAULT_DELAY")]"; stub_app
+    run ensure_delay_profile "http://x" "K: k" "Sonarr"
+    assert_output --partial "already configured"
+    GET_delayprofile=""
+    run ensure_delay_profile "http://x" "K: k" "Sonarr"
+    assert_output --partial "✗"
+}
+
+# ---- ensure_download_client ----------------------------------------------------
+
+QBIT_CLIENT='{"id":3,"enable":true,"name":"qBittorrent","fields":[{"name":"host","value":"gluetun"},{"name":"username","value":"kept"},{"name":"password","value":"********"}]}'
+qbit_client() { run ensure_download_client "http://x/api/v3" "K: k" "Sonarr" qBittorrent '{"host":"gluetun","port":8085}'; }
+
+@test "ensure_download_client: a password with quotes and backslashes is sent intact" {
+    GET_downloadclient='[]'; stub_app
+    QBIT_USERNAME=admin; QBIT_PASSWORD='your"pass\word'
+    qbit_client
+    assert_output --partial "✓ Sonarr: added qBittorrent"
+    run python3 -c '
+import json, sys
+body = open(sys.argv[1]).read().split(" ", 2)[2]
+f = {x["name"]: x["value"] for x in json.loads(body)["fields"]}
+print(f["host"], f["port"], f["username"], f["password"])' "$CALLS"
+    assert_output 'gluetun 8085 admin your"pass\word'
+}
+
+@test "ensure_download_client: a temporary password, or none, is never stored" {
+    GET_downloadclient='[]'; stub_app
+    QBIT_USERNAME=admin; QBIT_PASSWORD=EXAMPLETEMP; QBIT_PASSWORD_TEMPORARY=true
+    qbit_client
+    assert_output --partial "✗ Sonarr: qBittorrent not added. Set your own password"
+    QBIT_PASSWORD=""; QBIT_PASSWORD_TEMPORARY=false
+    qbit_client
+    assert_output --partial "✗"
+    run cat "$CALLS"
+    assert_output ''
+}
+
+@test "ensure_download_client: an existing client that can't log in is a ✗, not a skip, and isn't changed" {
+    GET_downloadclient="[$QBIT_CLIENT]"; TEST_FAILS='"********"'; stub_app
+    QBIT_USERNAME=admin; QBIT_PASSWORD=EXAMPLENEW
+    qbit_client
+    assert_output --partial "✗ Sonarr: qBittorrent download client is there but its connection test failed"
+    assert_output --partial "Authentication failure"
+    run grep PUT "$CALLS"
+    assert_output ''
+}
+
+@test "ensure_download_client: QBIT_PASSWORD given for the run repairs it, and keeps the rest" {
+    GET_downloadclient="[$QBIT_CLIENT]"; TEST_FAILS='"********"'; stub_app
+    QBIT_USERNAME=admin; QBIT_PASSWORD=EXAMPLENEW; QBIT_PASSWORD_GIVEN=true
+    qbit_client
+    assert_output --partial "✓ Sonarr: gave its qBittorrent download client the new password"
+    run grep PUT "$CALLS"
+    assert_output --partial 'downloadclient/3?forceSave=true'
+    assert_output --partial '"value": "EXAMPLENEW"'
+    assert_output --partial '"value": "kept"'
+}
+
+@test "ensure_download_client: a given password that fails too is not saved" {
+    GET_downloadclient="[$QBIT_CLIENT]"; TEST_FAILS='password'; stub_app
+    QBIT_USERNAME=admin; QBIT_PASSWORD=EXAMPLEWRONG; QBIT_PASSWORD_GIVEN=true
+    qbit_client
+    assert_output --partial "✗"
+    run grep PUT "$CALLS"
+    assert_output ''
+}
+
+@test "ensure_download_client: a working client, one with only warnings, and one switched off are left alone" {
+    GET_downloadclient="[$QBIT_CLIENT]"; stub_app
+    QBIT_PASSWORD=EXAMPLENEW; QBIT_PASSWORD_GIVEN=true
+    qbit_client
+    assert_output --partial "already configured"
+    TEST_FAILS='password'; stub_app; TEST_ANSWER='[{"errorMessage":"note","isWarning":true}]'
+    qbit_client
+    assert_output --partial "already configured"
+    TEST_FAILS='password'; stub_app
+    GET_downloadclient="[$(sed 's/"enable":true/"enable":false/' <<< "$QBIT_CLIENT")]"
+    qbit_client
+    assert_output --partial "switched off"
+    run grep PUT "$CALLS"
+    assert_output ''
+}
+
+@test "ensure_download_client: a dry run sends no connection test" {
+    GET_downloadclient="[$QBIT_CLIENT]"; stub_app
+    DRY_RUN=true
+    qbit_client
+    assert_output --partial "not tested in a dry run"
+    run cat "$CALLS"
+    assert_output ''
+}
+
+# ---- qbit_preference_changes -----------------------------------------------------
+
+# qBittorrent 5.3.1's defaults, for the settings the script knows about.
+QBIT_FRESH='{"auto_tmm_enabled":false,"upnp":true,"encryption":0,"max_active_downloads":3,"max_active_torrents":5,"max_active_uploads":3,"max_inactive_seeding_time_enabled":false,"max_inactive_seeding_time":-1,"current_network_interface":"","excluded_file_names_enabled":false,"excluded_file_names":""}'
+
+# after PREFS: what PREFS look like once the script's changes are made.
+after() {
+    python3 -c 'import json, sys; p = json.loads(sys.argv[1]); p.update(json.loads(sys.argv[2])); print(json.dumps(p))' \
+        "$1" "$(qbit_preference_changes "$1")"
+}
+
+@test "qbit_preference_changes: a first run sets everything but encryption, then there is nothing to do" {
+    run qbit_preference_changes "$QBIT_FRESH"
+    assert_output --partial '"current_network_interface": "tun0"'
+    assert_output --partial '"max_active_downloads": 5'
+    assert_output --partial '"max_inactive_seeding_time": 30'
+    assert_output --partial '*.exe'
+    refute_output --partial encryption
+    run qbit_preference_changes "$(after "$QBIT_FRESH")"
+    assert_output MATCH
+}
+
+@test "qbit_preference_changes: later choices survive a re-run, back to a default included" {
+    local mine
+    mine=$(python3 -c '
+import json, sys
+p = json.loads(sys.argv[1])
+p.update(max_active_downloads=20, max_active_uploads=3, encryption=1, max_inactive_seeding_time_enabled=False)
+p["excluded_file_names"] += "\n*.iso"
+print(json.dumps(p))' "$(after "$QBIT_FRESH")")
+    run qbit_preference_changes "$mine"
+    assert_output MATCH
+}
+
+@test "qbit_preference_changes: a lost binding or blocked name is put back, and nothing else touched" {
+    local broken
+    broken=$(python3 -c '
+import json, sys
+p = json.loads(sys.argv[1])
+p.update(current_network_interface="eth0", max_active_downloads=3, excluded_file_names="*.iso\n*.exe")
+print(json.dumps(p))' "$(after "$QBIT_FRESH")")
+    run python3 -c '
+import json, sys
+c = json.loads(sys.argv[1])
+print(sorted(c), c["current_network_interface"], c["excluded_file_names"].split("\n")[:3])' "$(qbit_preference_changes "$broken")"
+    assert_output "['current_interface_address', 'current_network_interface', 'excluded_file_names', 'excluded_file_names_enabled'] tun0 ['*.iso', '*.exe', '*.scr']"
+}
+
+@test "qbit_preference_changes: unreadable preferences print nothing" {
+    run qbit_preference_changes "Forbidden"
+    assert_output ''
+}
+
+# ---- ensure_flaresolverr_proxy -----------------------------------------------------
+
+@test "ensure_flaresolverr_proxy: a new proxy, and an old one without a tag, get the flaresolverr tag" {
+    GET_indexerProxy='[]'; GET_tag='[]'; stub_app
+    run ensure_flaresolverr_proxy "http://x" "K: k"
+    assert_output --partial "✓"
+    run cat "$CALLS"
+    assert_line --partial 'POST http://x/api/v1/tag {"label":"flaresolverr"}'
+    assert_line --partial '"tags":[7]'
+
+    : > "$CALLS"
+    GET_indexerProxy='[{"id":2,"name":"FlareSolverr","implementation":"FlareSolverr","tags":[]}]'
+    GET_tag='[{"id":4,"label":"flaresolverr"}]'
+    run ensure_flaresolverr_proxy "http://x" "K: k"
+    assert_output --partial "✓"
+    run cat "$CALLS"
+    assert_output --partial 'PUT http://x/api/v1/indexerProxy/2 '
+    assert_output --partial '"tags": [4]'
+    refute_output --partial POST
+}
+
+@test "ensure_flaresolverr_proxy: one that has a tag, whatever it is, is left alone" {
+    GET_indexerProxy='[{"id":2,"name":"My solver","implementation":"FlareSolverr","tags":[9]}]'; stub_app
+    run ensure_flaresolverr_proxy "http://x" "K: k"
+    assert_output --partial "already configured"
+    run cat "$CALLS"
+    assert_output ''
+}
+
+# ---- Profiles that can't be read ------------------------------------------------------
+
+@test "quality profiles that can't be read are a ✗, not already configured" {
+    GET_customformat='[]'; stub_app
+    run ensure_cutoff_format_score "http://x" "K: k" "Sonarr" 500
+    assert_output --partial "✗"
+    refute_output --partial "already configured"
+    run ensure_custom_format "http://x" "K: k" "Sonarr" "Example" 10 '[]'
+    assert_output --partial "✗ Sonarr: score Example"
+}
+
+@test "a refused root folder says why" {
+    GET_rootfolder='[]'; stub_app; SABNZBD_RUNNING=false; NAS_IP=x
+    wait_for_service() { return 0; }
+    api_post() { echo '[{"errorMessage":"Folder is not writable"}]'; return 1; }
+    run configure_arr_service "Sonarr" 8989 k /data/media/tv tv renameEpisodes '[]' '{}'
+    assert_output --partial "✗ Sonarr: add root folder /data/media/tv: Folder is not writable"
+}
