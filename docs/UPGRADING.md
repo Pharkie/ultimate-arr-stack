@@ -108,7 +108,7 @@ docker compose -f docker-compose.arr-stack.yml up -d
 
 - **Private Internet Access:** empty `VPN_COUNTRIES=` and set `VPN_REGIONS`, for example `VPN_REGIONS=Netherlands` ([gluetun's PIA page](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/private-internet-access.md) lists them). For every other provider leave `VPN_REGIONS` unset: their regions are continents, or they have none.
 - **If the five containers sit at `Created` for minutes:** compose starts none of them until every old one is deleted, and a large old container can take a while. `docker start gluetun`, then `docker start qbittorrent sabnzbd prowlarr flaresolverr`.
-- **Moved from UGOS to Debian 13?** See [SETUP.md](SETUP.md), the Debian 13 block: three `.env` settings and the folder permissions UGOS used to handle.
+- **Moved from UGOS to Debian 13?** See [SETUP.md](SETUP.md), the Debian 13 block: the `.env` settings to check and the folder permissions UGOS used to handle.
 
 ### v1.21.0 → v1.21.1
 
