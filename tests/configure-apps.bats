@@ -101,3 +101,26 @@ setup() {
     [[ -n "$traefik" ]] || fail "no arr-stack address for traefik in docker-compose.traefik.yml"
     assert_equal "$trusted" "$traefik"
 }
+
+# Issue #99: a fresh SABnzbd lists only its container ID in host_whitelist, so
+# Sonarr and Radarr, which reach it as gluetun:8080, got 403 and couldn't add
+# it. The SABnzbd section must add gluetun, and run before theirs.
+@test "the SABnzbd section adds gluetun to host_whitelist, before Sonarr and Radarr add it" {
+    run grep -n "for n in ('gluetun', 'sabnzbd.lan')" "$SCRIPT"
+    assert_success
+    run grep -n -- '--data-urlencode "keyword=host_whitelist"' "$SCRIPT"
+    assert_success
+    local sab_line sonarr_line
+    sab_line=$(grep -n 'configure_sabnzbd; echo' "$SCRIPT" | head -1 | cut -d: -f1)
+    sonarr_line=$(grep -n 'configure_arr_service "Sonarr"' "$SCRIPT" | head -1 | cut -d: -f1)
+    [ -n "$sab_line" ] && [ -n "$sonarr_line" ]
+    [ "$sab_line" -lt "$sonarr_line" ]
+}
+
+# --verbose prints why a request failed on stderr. A call ending in
+# `>/dev/null 2>&1` threw that away too, so --verbose changed nothing
+# (issue #99).
+@test "no API call throws away stderr, so --verbose can say why it failed" {
+    run grep -nE 'api_(get|post|put) .*2>&1' "$SCRIPT" "$REPO_ROOT/scripts/lib/configure-helpers.sh"
+    assert_output ''
+}

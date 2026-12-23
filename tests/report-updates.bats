@@ -109,13 +109,17 @@ sync() {
     assert_output --partial '| actions/checkout | `v7.0.1` | `v7.1.0` |'
 }
 
-@test "report-updates: an action GitHub won't describe is listed as not checked" {
+# A pin that can't be checked must keep the issue open: with exit 0 it was
+# listed only in the job's step summary, and a lookup failing every week
+# would fall behind unseen.
+@test "report-updates: an action GitHub won't describe is not checked, and keeps the issue open (exit 10)" {
     pin_image example/app:1.3.0
     hub_tags 1.3.0
     printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n' \
         "$(printf 'a%.0s' {1..40})" > "$T/repo/.github/workflows/ci.yml"
     report
-    assert_success
+    assert_equal "$status" 10
+    assert_output --partial "### Not checked"
     assert_output --partial "GitHub did not give its latest release"
 }
 

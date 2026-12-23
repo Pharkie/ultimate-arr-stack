@@ -877,3 +877,62 @@ print(body["id"], body["name"], body["includeCustomFormatWhenRenaming"], [s["nam
     assert_output --partial "✗ Sonarr: update DV HDR10 (Profile 8.1) custom format's conditions"
     refute_output --partial "✓"
 }
+
+# Issue #99: the naming PUT is validated as a whole config, and the TRaSH
+# payload alone has no id (and no specialsFolderFormat for Sonarr), so both
+# apps answered 400 on every install still on default naming. The PUT must
+# carry the app's own config with the TRaSH formats laid over it.
+stub_arr() {
+    NAS_IP=x; SABNZBD_RUNNING=false
+    wait_for_service() { return 0; }
+    api_get() {
+        case "$1" in
+            */config/naming) echo '{"renameEpisodes":false,"specialsFolderFormat":"Specials","colonReplacementFormat":4,"standardEpisodeFormat":"old","id":1}' ;;
+            *) echo '[]' ;;
+        esac
+    }
+    api_post() { return 0; }
+}
+
+@test "configure_arr_service: the naming PUT keeps the app's id and fields, with the TRaSH formats over them" {
+    stub_arr
+    api_put() { [[ "$1" == */config/naming ]] && echo "$3" > "$BATS_TEST_TMPDIR/naming"; return 0; }
+    run configure_arr_service "Sonarr" 8989 key /data/media/tv tv renameEpisodes '[]' '{"renameEpisodes":true,"standardEpisodeFormat":"new"}'
+    assert_output --partial "✓ Sonarr: set TRaSH naming scheme"
+    run python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["id"], d["specialsFolderFormat"], d["colonReplacementFormat"], d["standardEpisodeFormat"], d["renameEpisodes"])' "$BATS_TEST_TMPDIR/naming"
+    assert_output "1 Specials 4 new True"
+}
+
+@test "configure_arr_service: a refused naming PUT says why" {
+    stub_arr
+    api_put() { [[ "$1" == */config/naming ]] && { echo '[{"propertyName":"Id","errorMessage":"'"'"'Id'"'"' must be greater than '"'"'0'"'"'."}]'; return 1; }; return 0; }
+    run configure_arr_service "Sonarr" 8989 key /data/media/tv tv renameEpisodes '[]' '{"renameEpisodes":true}'
+    assert_output --partial "✗ Sonarr: set TRaSH naming scheme: 'Id' must be greater than '0'."
+}
+
+@test "configure_arr_service: no naming PUT when the current config can't be read" {
+    stub_arr
+    api_get() { case "$1" in */config/naming) return 1 ;; *) echo '[]' ;; esac; }
+    api_put() { [[ "$1" == */config/naming ]] && echo called > "$BATS_TEST_TMPDIR/naming"; return 0; }
+    run configure_arr_service "Sonarr" 8989 key /data/media/tv tv renameEpisodes '[]' '{"renameEpisodes":true}'
+    assert_output --partial "✗ Sonarr: set TRaSH naming scheme (could not read its current naming config)"
+    [ ! -e "$BATS_TEST_TMPDIR/naming" ]
+}
+
+@test "api_reason: gives Sonarr's validation messages, a plain message, or nothing" {
+    run api_reason '[{"errorMessage":"Unable to connect to SABnzbd"},{"errorMessage":"second"}]'
+    assert_output ": Unable to connect to SABnzbd; second"
+    run api_reason '{"message":"Unauthorized"}'
+    assert_output ": Unauthorized"
+    run api_reason 'not json'
+    assert_output ""
+    run api_reason ''
+    assert_success
+    assert_output ""
+}
+
+@test "api_reason: masks the API key a failed connection test quotes" {
+    run api_reason '[{"errorMessage":"Unable to connect to SABnzbd"},{"errorMessage":"Test was aborted: [403:Forbidden] [GET] at [http://gluetun:8080/api?mode=get_config&apikey=EXAMPLEKEY&output=json]"}]'
+    refute_output --partial "EXAMPLEKEY"
+    assert_output --partial "apikey=***&output=json]"
+}

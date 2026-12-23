@@ -144,7 +144,7 @@ Searches for TV shows, sends download links to qBittorrent/SABnzbd, and organize
    - Add → SABnzbd
    - Host: `gluetun` (SABnzbd is behind the VPN)
    - Port: `8080`
-   - **Note:** SABnzbd's `host_whitelist` must include `gluetun` or it returns `403 Forbidden`.
+   - **Note:** SABnzbd answers `403 Forbidden` unless its `host_whitelist` includes `gluetun`. `configure-apps.sh` adds it; by hand it's SABnzbd Config (⚙️) → Special → **host_whitelist**.
    - API Key: (from SABnzbd Config → General)
    - Category: `tv`
 
@@ -235,7 +235,7 @@ Searches for movies, sends download links to qBittorrent/SABnzbd, and organizes 
    - Add → SABnzbd
    - Host: `gluetun` (SABnzbd is behind the VPN)
    - Port: `8080`
-   - **Note:** SABnzbd's `host_whitelist` must include `gluetun` or it returns `403 Forbidden`.
+   - **Note:** SABnzbd answers `403 Forbidden` unless its `host_whitelist` includes `gluetun`. `configure-apps.sh` adds it; by hand it's SABnzbd Config (⚙️) → Special → **host_whitelist**.
    - API Key: (from SABnzbd Config → General)
    - Category: `movies`
 

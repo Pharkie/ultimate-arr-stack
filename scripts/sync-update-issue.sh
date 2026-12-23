@@ -5,9 +5,10 @@
 #   sync-update-issue.sh REPORT EXIT_CODE [--dry-run]
 #
 # EXIT_CODE is report-updates.sh's:
-#   10  something is behind: open the issue, or update it. An update adds a
-#       comment as well, because editing an issue's text notifies nobody.
-#   0   everything is current: close the issue if one is open.
+#   10  something is behind, or couldn't be checked: open the issue, or
+#       update it. An update adds a comment as well, because editing an
+#       issue's text notifies nobody.
+#   0   everything is checked and current: close the issue if one is open.
 #   any other: the report did not complete. Change nothing and fail, so an
 #       unchecked week can never close the issue.
 #

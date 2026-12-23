@@ -45,9 +45,12 @@ jobs:
         run: |
           rc=0
           scripts/report-updates.sh > "$RUNNER_TEMP/report.md" || rc=$?
+          # The log too: the step summary needs a GitHub sign-in to read.
+          cat "$RUNNER_TEMP/report.md"
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          # 0 = all current, 10 = updates; anything else = it couldn't check.
+          # 0 = all checked and current, 10 = updates or a pin not checked;
+          # anything else = it couldn't check at all.
           [[ $rc -eq 0 || $rc -eq 10 ]]
 
       - name: Keep the issue current
