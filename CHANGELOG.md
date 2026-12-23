@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.22.0] - 2026-12-23
+
+From 23 December 2026 the stack is tested on Debian 13 only. Private Internet Access users can pick a server by region, `configure-apps.sh` copes with a Seerr whose setup wizard hasn't run, and qBittorrent no longer stalls at start after a reboot.
 
 ### Changed
 - **Tested on Debian 13 only, from 23 December 2026.** The NAS this stack was built on moved from UGOS to Debian 13, keeping its data and containers. Nothing in the stack needs UGOS, and the UGOS notes in the guides stay, so it should still work there, but it's no longer tested. To report a UGOS problem, open an issue with "UGOS" in the title (README). `docs/SETUP.md` says how to install Docker on Debian 13, which three `.env` settings differ there (`LAN_INTERFACE`, `PGID` and `RENDER_GROUP_ID`), and the folder permissions a move from UGOS needs. A fresh install on Debian 13 hasn't been tried yet.
