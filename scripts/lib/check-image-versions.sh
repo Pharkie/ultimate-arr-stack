@@ -285,6 +285,15 @@ check_image_versions() {
         if [[ -n "$file_images" ]]; then
             all_images+="$file_images"$'\n'
         fi
+        # LinuxServer mods (DOCKER_MODS, several joined by |) are code fetched
+        # at every container start, so they are pinned and checked like
+        # images. They used to be invisible here: VueTorrent's sat on :latest.
+        local file_mods
+        file_mods=$(sed -nE 's/^[[:space:]]*-?[[:space:]]*DOCKER_MODS[=:][[:space:]]*//p' "$f" 2>/dev/null \
+            | sed 's/[[:space:]]#.*//' | tr -d "\"'" | tr '|' '\n' | sed 's/[[:space:]]//g' | grep ':')
+        if [[ -n "$file_mods" ]]; then
+            all_images+="$file_mods"$'\n'
+        fi
     done
 
     # Deduplicate
