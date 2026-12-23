@@ -10,7 +10,7 @@
 # You DON'T need this for Core setup (IP:port access like 192.168.1.50:8096).
 # You DO need this for .lan domains or external access.
 #
-# Access: traefik.lan | traefik.yourdomain.com | NAS_IP:9090
+# Access: traefik.lan | traefik.yourdomain.com
 # ═══════════════════════════════════════════════════════════════════════════════
 
 # One project with docker-compose.arr-stack.yml — see the note there.
@@ -33,9 +33,6 @@ services:
       traefik-lan:
         ipv4_address: ${TRAEFIK_LAN_IP}
         mac_address: ${TRAEFIK_LAN_MAC}
-    ports:
-      # Dashboard only - HTTP served via macvlan IP on port 80
-      - "9090:8080" # Traefik Dashboard
     environment:
       - TZ=${TZ}
     volumes:

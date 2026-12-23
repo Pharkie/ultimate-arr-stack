@@ -18,6 +18,13 @@ entryPoints:
     address: ":80"
     # HTTP only - Cloudflare Tunnel handles SSL for external access
     # .lan domains use HTTP (no SSL needed for local traffic)
+    #
+    # Believe cloudflared (172.20.0.12) about who the visitor is. Without this
+    # every visitor from the internet looks like a device on your own network.
+    # Jellyfin needs its half too: see docs/REMOTE-ACCESS.md.
+    forwardedHeaders:
+      trustedIPs:
+        - "172.20.0.12/32"
 
 # Providers
 providers:
@@ -31,15 +38,13 @@ providers:
     directory: /dynamic
     watch: true
 
-# Logging
+# Logging. No filePath, so both go to `docker logs traefik`, which Docker caps.
 log:
   level: INFO
-  filePath: /var/log/traefik/traefik.log
   format: common
 
 # Access Logs
 accessLog:
-  filePath: /var/log/traefik/access.log
   format: common
   bufferingSize: 100
 
