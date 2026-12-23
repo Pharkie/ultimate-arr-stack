@@ -930,3 +930,9 @@ stub_arr() {
     assert_success
     assert_output ""
 }
+
+@test "api_reason: masks the API key a failed connection test quotes" {
+    run api_reason '[{"errorMessage":"Unable to connect to SABnzbd"},{"errorMessage":"Test was aborted: [403:Forbidden] [GET] at [http://gluetun:8080/api?mode=get_config&apikey=EXAMPLEKEY&output=json]"}]'
+    refute_output --partial "EXAMPLEKEY"
+    assert_output --partial "apikey=***&output=json]"
+}

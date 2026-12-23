@@ -141,14 +141,18 @@ api_put()  { _api_request PUT  "$@"; }
 
 # Why an API refused a write, for the end of a ✗ line: ": <reason>", or
 # nothing when the body gives none. Sonarr and Radarr answer a failed
-# validation with a list of {errorMessage}; others send {message}.
+# validation with a list of {errorMessage}; others send {message}. A failed
+# connection test quotes the URL it tried, SABnzbd's API key included, and
+# people paste this output into issues, so keys are masked.
 # Usage: resp=$(api_post ...) || fail "Thing: add it$(api_reason "$resp")"
 api_reason() {
     local reason
     reason=$(json_extract "$1" "
+import re
 items = data if isinstance(data, list) else [data]
 msgs = [str(i.get('errorMessage') or i.get('message') or '') for i in items if isinstance(i, dict)]
-print('; '.join(m for m in msgs if m)[:300])") || true
+msgs = [re.sub(r'(?i)((?:api_?key|token|password)=)[^&\\s\\]]+', r'\\1***', m) for m in msgs if m]
+print('; '.join(dict.fromkeys(msgs))[:300])") || true
     [[ -n "$reason" ]] && echo ": ${reason}"
     return 0
 }
