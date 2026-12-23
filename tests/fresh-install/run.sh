@@ -109,6 +109,18 @@ docker run --rm -v "$WORK/data:/data" alpine:3.20 chown -R 1000:1000 /data
 echo "=== start, and wait for every container to be healthy ==="
 compose up -d --wait --wait-timeout 600
 
+# docs/APP-CONFIG-QUICK.md, step 1: swap qBittorrent's temporary password for
+# your own. The script refuses to give the temporary one to the other apps.
+QBIT_PASSWORD="your-password-$RANDOM$RANDOM"
+export QBIT_PASSWORD
+temporary="$(docker logs qbittorrent 2>&1 | sed -n 's/.*temporary password is provided.*: \([^[:space:]]*\).*/\1/p' | tail -n 1)"
+docker exec qbittorrent sh -ec '
+    api=http://localhost:8085/api/v2
+    curl -sf -o /dev/null -c /tmp/cookie --data-urlencode "username=admin" --data-urlencode "password=$1" "$api/auth/login"
+    curl -sf -b /tmp/cookie --data-urlencode "json={\"web_ui_password\":\"$2\"}" "$api/app/setPreferences"
+    rm -f /tmp/cookie' sh "$temporary" "$QBIT_PASSWORD" \
+    || { echo "FAILED: could not set qBittorrent's password"; exit 1; }
+
 # configure RUN: runs the script as a user would, leaves its summary in $SUMMARY.
 configure() {
     local rc=0

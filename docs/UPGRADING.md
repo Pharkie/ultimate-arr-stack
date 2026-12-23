@@ -101,7 +101,7 @@ docker compose -f docker-compose.arr-stack.yml up -d
 **3. Re-run the app setup.** Look at what it would change first:
 
 ```bash
-./scripts/configure-apps.sh --dry-run
+QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh --dry-run
 QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh
 ```
 
