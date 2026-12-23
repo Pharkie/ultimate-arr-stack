@@ -189,7 +189,7 @@ First, set up the folder structure for your media and get the files from this Gi
 <details>
 <summary><strong>Ugreen NAS (UGOS, no longer tested)</strong></summary>
 
-> The stack ran on UGOS until 23 December 2026 and is tested only on Debian 13 since. These steps are as they were then.
+> The stack ran on UGOS until 23 December 2026 and is tested only on Debian 13 since. These steps are as they were then. If something breaks on UGOS, [open an issue](https://github.com/Pharkie/ultimate-arr-stack/issues/new) with "UGOS" in the title, your UGOS version and the output of `docker compose version`. Fixes are welcome as pull requests, but I can't test them.
 
 Docker comes preinstalled on UGOS - no installation needed! Folders created via SSH don't appear in UGOS Files app, so create top-level folders via GUI.
 
