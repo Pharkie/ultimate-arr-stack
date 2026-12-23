@@ -48,8 +48,7 @@ backups/
 
 # Logs
 *.log
-logs/*
-!logs/.gitkeep
+logs/
 
 # OS Files
 .DS_Store

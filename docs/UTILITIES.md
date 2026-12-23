@@ -77,7 +77,7 @@ echo "push URL: http://localhost:3001/api/push/$TOKEN"
 ```
 
 The cron entry pushes only when the script exits 0, and logs the output when it
-does not:
+does not. Make its log folder first: `mkdir -p /volume1/docker/arr-stack/logs`.
 
 ```cron
 */5 * * * * /volume1/docker/arr-stack/scripts/check-vpn.sh > /tmp/check-vpn.last 2>&1 && curl -fsS -m 10 "http://localhost:3001/api/push/YOUR_TOKEN?status=up&msg=OK" > /dev/null || { echo "--- $(date) ---"; cat /tmp/check-vpn.last; } >> /volume1/docker/arr-stack/logs/check-vpn.log

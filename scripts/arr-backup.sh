@@ -736,6 +736,16 @@ else
   problem ".env not found"
 fi
 
+# The tunnel's and Traefik's secrets belong to their containers' users. Run by
+# anyone but root, this script can't open them, but Docker can.
+copy_config() {
+  if [ -r "$1" ]; then
+    cp -p "$1" "$2"
+  else
+    docker run --rm -v "$1":/source:ro "$DB_IMAGE" cat /source > "$2"
+  fi
+}
+
 STEP="backing up config files"
 STACK_FILE_COUNT=0
 for pattern in "${STACK_FILES[@]}"; do
@@ -743,7 +753,7 @@ for pattern in "${STACK_FILES[@]}"; do
   for file in "$NAS_STACK_DIR"/$pattern; do
     [ -f "$file" ] || continue
     rel="${file#"$NAS_STACK_DIR"/}"
-    if mkdir -p "$BACKUP_DIR/stack-files/$(dirname "$rel")" && cp -p "$file" "$BACKUP_DIR/stack-files/$rel"; then
+    if mkdir -p "$BACKUP_DIR/stack-files/$(dirname "$rel")" && copy_config "$file" "$BACKUP_DIR/stack-files/$rel"; then
       STACK_FILE_COUNT=$((STACK_FILE_COUNT + 1))
     else
       echo "Backing up $rel... FAILED"

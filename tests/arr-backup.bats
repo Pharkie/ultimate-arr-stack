@@ -173,6 +173,10 @@ case "$1" in
     }
     case "$image" in
       python:*)
+        if [ "$1" = cat ]; then
+          # Root in a container reads a file its owner locked
+          f=$(to_host "$2"); log "cat $f"; chmod u+r "$f"; cat "$f"; rc=$?; chmod u-r "$f"; exit $rc
+        fi
         [ "$1" = python3 ] && [ "$2" = -c ] || exit 1
         code="$3"; shift 3
         for m in "${mounts[@]}"; do
@@ -852,6 +856,19 @@ PY
     # Pi-hole runs as its own user, so a restored copy must stay readable
     tar -xpzf "$ARCHIVE" -C "$BATS_TEST_TMPDIR"
     [ "$(ls -l "$BATS_TEST_TMPDIR/arr-stack-backup-$STAMP/stack-files/pihole/dnsmasq.d/02-local-dns.conf" | cut -c1-10)" = "-rw-r--r--" ]
+}
+
+@test "a config file only its container's user can read is still backed up" {
+    [ "$(id -u)" -ne 0 ] || skip "root can read every file"
+    mkdir -p "$STACK/cloudflared"
+    printf 'tunnel secret' > "$STACK/cloudflared/credentials.json"
+    chmod 000 "$STACK/cloudflared/credentials.json"
+    run_backup --tar "$DEST"
+    assert_success
+    tar -xpzf "$ARCHIVE" -C "$BATS_TEST_TMPDIR"
+    local copy="$BATS_TEST_TMPDIR/arr-stack-backup-$STAMP/stack-files/cloudflared/credentials.json"
+    [ "$(cat "$copy")" = "tunnel secret" ]
+    [ "$(ls -l "$copy" | cut -c1-10)" = "-rw-------" ]
 }
 
 # A volume added to a compose file must be backed up, or named here as rebuilt.

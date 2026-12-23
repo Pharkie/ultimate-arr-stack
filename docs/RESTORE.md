@@ -56,6 +56,12 @@ chmod 600 /volume1/docker/arr-stack/.env
 [ ! -d stack-files ] || cp -a stack-files/. /volume1/docker/arr-stack/
 ```
 
+Only if you use the Cloudflare tunnel, give its files back to the user it runs as, or it can't read them:
+
+```bash
+sudo chown -R 65532:65532 /volume1/docker/arr-stack/cloudflared
+```
+
 On a different NAS, open `.env` and check the values that belong to the machine: its IP address, `LAN_INTERFACE`, `MEDIA_ROOT`, `PUID` and `PGID`.
 
 ### 5. Create the Apps Without Starting Them

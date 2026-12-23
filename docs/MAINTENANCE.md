@@ -138,7 +138,8 @@ Paste the line at the bottom, save and close. Then check it is there with `cront
 
 - **Use the full path.** cron doesn't know `$NAS_STACK_DIR` or read your `.env`. The lines in this guide use `/volume1/docker/arr-stack`: change it to your stack folder in every place it appears.
 - **The user needs Docker.** If `docker ps` fails for you without `sudo`, use `sudo crontab -e` instead.
-- **Trust a job only once its log shows a run.** The logs are in the stack's `logs/` folder.
+- **Make the log folder first,** once: `mkdir -p /volume1/docker/arr-stack/logs`. Without it, a job that writes its log there never starts.
+- **Trust a job only once its log shows a run.** The logs are in that folder.
 - **UGOS:** if `crontab -e` fails with `Permission denied`, use `sudo crontab -e`.
 
 ---
