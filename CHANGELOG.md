@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.2] - 2026-12-23
+
+qBittorrent's VueTorrent add-on is pinned like an image, and the weekly update check now covers it. Prowlarr 3.2.1 and configarr 1.43.1.
+
+### Changed
+- **The VueTorrent add-on is pinned at 2.40.0.** qBittorrent's `DOCKER_MODS` fetched `:latest` at every start, so whatever version of third-party code was newest at that moment ran, untested here, and the weekly check couldn't see it. It is now pinned, the weekly check lists a newer version as it does for an image, and `tests/compose-validation.bats` fails a `:latest` or untagged mod. On the NAS the WebUI came up on 2.40.0, the version it already ran, and its traffic still leaves through the VPN.
+- **Prowlarr 3.1.0 → 3.2.1**: indexer fixes, .NET 10.0.16, and Telegram bot tokens and Slack webhook URLs hidden from its logs. No database migration. On the NAS it kept its indexers, its Sonarr and Radarr links and a clean health check.
+- **configarr 1.43.0 → 1.43.1**: an instance whose download client change is refused now fails instead of reporting success, and a run that stops early still writes its diff file. Run against a throwaway Sonarr with the example config, it made the same changes as 1.43.0.
+
 ## [1.22.1] - 2026-12-23
 
 `configure-apps.sh` sets the TRaSH naming and adds SABnzbd to Sonarr and Radarr on a fresh install, and `--verbose` says why a step failed. The weekly update check no longer hides a pin it couldn't check.
