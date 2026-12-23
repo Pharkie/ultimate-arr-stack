@@ -828,12 +828,16 @@ PY
     mkdir -p "$STACK/traefik/dynamic" "$STACK/pihole/dnsmasq.d" "$STACK/cloudflared"
     printf 'x' | tee "$STACK/traefik/traefik.yml" "$STACK/traefik/dynamic/my.local.yml" \
         "$STACK/pihole/dnsmasq.d/02-local-dns.conf" "$STACK/cloudflared/credentials.json" >/dev/null
+    chmod 644 "$STACK/pihole/dnsmasq.d/02-local-dns.conf"
     run_backup --tar "$DEST"
     assert_success
     run tar -tzf "$ARCHIVE"
     for f in traefik/traefik.yml traefik/dynamic/my.local.yml pihole/dnsmasq.d/02-local-dns.conf cloudflared/credentials.json; do
         assert_output --partial "arr-stack-backup-$STAMP/stack-files/$f"
     done
+    # Pi-hole runs as its own user, so a restored copy must stay readable
+    tar -xpzf "$ARCHIVE" -C "$BATS_TEST_TMPDIR"
+    [ "$(ls -l "$BATS_TEST_TMPDIR/arr-stack-backup-$STAMP/stack-files/pihole/dnsmasq.d/02-local-dns.conf" | cut -c1-10)" = "-rw-r--r--" ]
 }
 
 # A volume added to a compose file must be backed up, or named here as rebuilt.

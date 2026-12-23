@@ -22,7 +22,8 @@ set -euo pipefail
 #   ./scripts/check-playback-formats.sh --test          # post a test notice, whatever it finds
 #
 # Cron (weekly, Sunday 09:00):
-#   0 9 * * 0 $NAS_STACK_DIR/scripts/check-playback-formats.sh --post --apply >> $NAS_STACK_DIR/logs/check-playback-formats.log 2>&1
+#   0 9 * * 0 /volume1/docker/arr-stack/scripts/check-playback-formats.sh --post --apply >> /volume1/docker/arr-stack/logs/check-playback-formats.log 2>&1
+#   (cron needs the full path: change /volume1/docker/arr-stack to yours)
 #
 # Prerequisites:
 #   - Sonarr and/or Radarr running, with their ports published on localhost

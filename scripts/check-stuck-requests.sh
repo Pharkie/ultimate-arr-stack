@@ -37,7 +37,8 @@ set -euo pipefail
 #   STUCK_DAYS=3 MOVIE_STUCK_DAYS=7 MAX_SEARCHES=20 SEARCH_PAUSE=3 RUNTIME_TOLERANCE=40 ./scripts/check-stuck-requests.sh
 #
 # Cron (daily, 08:30):
-#   30 8 * * * $NAS_STACK_DIR/scripts/check-stuck-requests.sh --post --apply >> $NAS_STACK_DIR/logs/check-stuck-requests.log 2>&1
+#   30 8 * * * /volume1/docker/arr-stack/scripts/check-stuck-requests.sh --post --apply >> /volume1/docker/arr-stack/logs/check-stuck-requests.log 2>&1
+#   (cron needs the full path: change /volume1/docker/arr-stack to yours)
 #
 # Prerequisites:
 #   - Seerr, Sonarr and Radarr running, with their ports published on localhost

@@ -723,7 +723,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/../.env"
 if [ -f "$ENV_FILE" ]; then
   echo -n "Backing up .env... "
-  if cp "$ENV_FILE" "$BACKUP_DIR/dot-env"; then
+  if cp -p "$ENV_FILE" "$BACKUP_DIR/dot-env"; then
     chmod 600 "$BACKUP_DIR/dot-env"
     echo "OK"
     BACKED_UP=$((BACKED_UP + 1))
@@ -743,7 +743,7 @@ for pattern in "${STACK_FILES[@]}"; do
   for file in "$NAS_STACK_DIR"/$pattern; do
     [ -f "$file" ] || continue
     rel="${file#"$NAS_STACK_DIR"/}"
-    if mkdir -p "$BACKUP_DIR/stack-files/$(dirname "$rel")" && cp "$file" "$BACKUP_DIR/stack-files/$rel"; then
+    if mkdir -p "$BACKUP_DIR/stack-files/$(dirname "$rel")" && cp -p "$file" "$BACKUP_DIR/stack-files/$rel"; then
       STACK_FILE_COUNT=$((STACK_FILE_COUNT + 1))
     else
       echo "Backing up $rel... FAILED"

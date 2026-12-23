@@ -95,7 +95,7 @@ Home Assistant answers `200 OK` to *any* webhook ID, including one with no autom
 | Sonarr and Radarr: Settings → Connect → the webhook → **Test** | Panel only: "Radarr: test notification / Radarr can reach Home Assistant. Nothing to do." |
 | Bazarr: Settings → Notifications → **JSON** → **Test** | Panel only: "Bazarr test notification / Test notification" |
 | Uptime Kuma: Settings → Notifications → the webhook → **Test** | Push: "Uptime Kuma test / Kuma can reach Home Assistant. Nothing to do." |
-| `./scripts/arr-backup.sh --tar --usb no-such-dir` (fails before touching anything) | Push: "Arr Stack: Backup Failed / Failed during: finding USB device…" |
+| `./scripts/arr-backup.sh --test` | Push: "Arr Stack: backup alert test / The backup can reach Home Assistant. Nothing to do." |
 | `./scripts/check-stuck-requests.sh --test` | Panel only: "Stuck-request check: test / The daily stuck-request check can reach Home Assistant. Nothing to do." |
 | `./scripts/check-playback-formats.sh --test` | Panel only: "Playback-format check: test / The weekly playback-format check can reach Home Assistant. Nothing to do." |
 

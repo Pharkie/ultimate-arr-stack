@@ -14,7 +14,8 @@ set -euo pipefail
 #   ./scripts/queue-cleanup.sh --apply -v     # remove with verbose output
 #
 # Cron (Thursday 2am):
-#   0 2 * * 4 $NAS_STACK_DIR/scripts/queue-cleanup.sh --apply >> $NAS_STACK_DIR/logs/queue-cleanup.log 2>&1
+#   0 2 * * 4 /volume1/docker/arr-stack/scripts/queue-cleanup.sh --apply >> /volume1/docker/arr-stack/logs/queue-cleanup.log 2>&1
+#   (cron needs the full path: change /volume1/docker/arr-stack to yours)
 #
 # Prerequisites:
 #   - Sonarr and Radarr running and accessible on localhost

@@ -103,8 +103,10 @@ The `check-vpn.sh` script checks DNS, compares Gluetun's exit IP with the host's
 
 ```bash
 # Check every 5 minutes, log failures
-*/5 * * * * $NAS_STACK_DIR/scripts/check-vpn.sh >> /var/log/vpn-check.log 2>&1
+*/5 * * * * /volume1/docker/arr-stack/scripts/check-vpn.sh >> /volume1/docker/arr-stack/logs/check-vpn.log 2>&1
 ```
+
+See [Scheduled jobs](#scheduled-jobs) for how to add this line.
 
 ---
 
@@ -121,6 +123,23 @@ Run periodic backups of service configs:
 ```
 
 See [Backup & Restore](BACKUP.md) for full details and [Restore Guide](RESTORE.md) for recovery procedures.
+
+---
+
+## Scheduled jobs
+
+Several scripts here are meant to run by themselves. `cron` does that: it is a list of commands and times, one a line, which you edit on the NAS with:
+
+```bash
+crontab -e
+```
+
+Paste the line at the bottom, save and close. Then check it is there with `crontab -l`.
+
+- **Use the full path.** cron doesn't know `$NAS_STACK_DIR` or read your `.env`. The lines in this guide use `/volume1/docker/arr-stack`: change it to your stack folder in every place it appears.
+- **The user needs Docker.** If `docker ps` fails for you without `sudo`, use `sudo crontab -e` instead.
+- **Trust a job only once its log shows a run.** The logs are in the stack's `logs/` folder.
+- **UGOS:** if `crontab -e` fails with `Permission denied`, use `sudo crontab -e`.
 
 ---
 
@@ -141,23 +160,27 @@ Torrents frequently stall (dead seeders, stuck metadata, failed imports). The cl
 
 ### Automated (cron)
 
-Add to NAS crontab (`crontab -e`):
+Add this line ([how](#scheduled-jobs)):
 
 ```bash
 # Thursday 2am — clean stuck downloads weekly
-0 2 * * 4 $NAS_STACK_DIR/scripts/queue-cleanup.sh --apply >> $NAS_STACK_DIR/logs/queue-cleanup.log 2>&1
+0 2 * * 4 /volume1/docker/arr-stack/scripts/queue-cleanup.sh --apply >> /volume1/docker/arr-stack/logs/queue-cleanup.log 2>&1
 ```
 
 ### What gets removed
 
-- Downloads stalled with no connections (dead seeders)
-- Torrents stuck downloading metadata (no peers)
+- Downloads stalled with no connections (dead seeders) for more than 24 hours, even if part of the file has arrived
+- Torrents stuck downloading metadata (no peers) for more than 24 hours
 - Failed imports (downloaded but can't import)
-- Blocked imports (already imported, not an upgrade, missing episodes in pack)
+- Blocked imports (already imported, not an upgrade, missing episodes in pack), after 24 hours
 - Import-pending items with warnings (executable files, quality not accepted)
 - Items at 0% progress for more than 24 hours
 
-Items with **any** download progress are never removed, even if slow.
+A download that is still moving is never removed, however slow.
+
+**Left alone: downloads your NAS couldn't import.** When the disk is full, the media folder is missing or its permissions are wrong, the download itself is fine. The weekly notice names it and the reason, as a `warning`. Fix the cause and Sonarr or Radarr imports it by itself.
+
+If Sonarr's or Radarr's queue can't be read, the notice says so and the script exits 1.
 
 **Left alone: downloads waiting for a manual import because Sonarr or Radarr matched them by ID.** An ID search lets the indexer say which show or film a release is, so Sonarr grabs releases whose names it can't recognise (a Netflix release of a Korean show under its romanised title, say). When one finishes, Sonarr won't import it on its own, by design, in case the indexer was wrong, and sends a "Needs manual import" notice. The file is usually fine, so the sweep doesn't blocklist it. It names each one in the weekly notice instead, as a `warning`, until you import it (Activity → Queue → the person icon). A grab made from Interactive Search imports normally.
 
@@ -199,13 +222,13 @@ Thresholds come from the environment: `STUCK_DAYS=5 MOVIE_STUCK_DAYS=14 MAX_SEAR
 
 ### Automated (cron)
 
-Daily is the point: a request that goes quiet shows up in the panel the day it passes the threshold, not five weeks later. On UGOS the admin user cannot write its own crontab, so install it the same way as the [audiobook mirror](#audiobooks-on-the-tv):
+Daily is the point: a request that goes quiet shows up in the panel the day it passes the threshold, not five weeks later. Add this line ([how](#scheduled-jobs)):
 
 ```bash
-crontab -l > /tmp/cron.new
-echo '30 8 * * * $NAS_STACK_DIR/scripts/check-stuck-requests.sh --post --apply >> $NAS_STACK_DIR/logs/check-stuck-requests.log 2>&1' >> /tmp/cron.new
-sudo crontab -u <user> /tmp/cron.new
+30 8 * * * /volume1/docker/arr-stack/scripts/check-stuck-requests.sh --post --apply >> /volume1/docker/arr-stack/logs/check-stuck-requests.log 2>&1
 ```
+
+If Sonarr or Radarr can't be read, the notice says the check is incomplete and the script exits 1.
 
 Prove the webhook once with `--test` and look at the Home Assistant panel: HA answers 200 to any webhook id, so the script's "posted" line only proves the POST arrived. A notice stays in the panel after you fix the requests, until you dismiss it, because nothing is posted on a clean day.
 
@@ -245,12 +268,10 @@ Kodi on the same box passes TrueHD and DTS-HD through to the receiver losslessly
 
 ### Automated (cron)
 
-Weekly is enough: a bad file sits until somebody plays it, and the notice names it before then. Install it the same way as the [stuck-request check](#stuck-requests):
+Weekly is enough: a bad file sits until somebody plays it, and the notice names it before then. Add this line ([how](#scheduled-jobs)):
 
 ```bash
-crontab -l > /tmp/cron.new
-echo '0 9 * * 0 $NAS_STACK_DIR/scripts/check-playback-formats.sh --post --apply >> $NAS_STACK_DIR/logs/check-playback-formats.log 2>&1' >> /tmp/cron.new
-sudo crontab -u <user> /tmp/cron.new
+0 9 * * 0 /volume1/docker/arr-stack/scripts/check-playback-formats.sh --post --apply >> /volume1/docker/arr-stack/logs/check-playback-formats.log 2>&1
 ```
 
 ---
@@ -267,7 +288,7 @@ Public torrent indexers sometimes serve a Windows executable padded to episode s
 Weekly is plenty. Pair it with an Uptime Kuma push monitor the same way as the VPN check, or just log it:
 
 ```bash
-0 4 * * 0 $NAS_STACK_DIR/scripts/scan-executables.sh --quiet >> $NAS_STACK_DIR/logs/scan-executables.log 2>&1
+0 4 * * 0 /volume1/docker/arr-stack/scripts/scan-executables.sh --quiet >> /volume1/docker/arr-stack/logs/scan-executables.log 2>&1
 ```
 
 Anything it finds: verify, delete, then blocklist the release in Sonarr/Radarr (Activity → Queue → remove with **Blocklist** ticked) so the same grab isn't repeated. The e2e suite asserts the same steady state in `tests/e2e/media-hygiene.spec.ts`.
@@ -281,15 +302,13 @@ Jellyfin classifies a `.m4b` as an AudioBook, and the Android TV app cannot play
 ./scripts/audiobooks-tv-mirror.sh
 ```
 
-On UGOS the admin user cannot write its own crontab (`crontab -` fails with `mkstemp: Permission denied`, and writing the spool file by hand is silently ignored — see [UTILITIES.md](UTILITIES.md#the-vpn-check-and-why-it-is-a-push-monitor)). Install it via root:
+Two books that would get the same name, such as `Disc 1/01.m4b` in each, are linked under their whole path instead (`Author - Book - Disc 1`).
+
+Add this line ([how](#scheduled-jobs)). It finds your media folder from `MEDIA_ROOT` in `.env`:
 
 ```bash
-crontab -l > /tmp/cron.new
-echo '*/15 * * * * $NAS_STACK_DIR/scripts/audiobooks-tv-mirror.sh >> $NAS_STACK_DIR/logs/audiobooks-tv-mirror.log 2>&1' >> /tmp/cron.new
-sudo crontab -u <user> /tmp/cron.new
+*/15 * * * * /volume1/docker/arr-stack/scripts/audiobooks-tv-mirror.sh >> /volume1/docker/arr-stack/logs/audiobooks-tv-mirror.log 2>&1
 ```
-
-Trust it only once `logs/audiobooks-tv-mirror.log` shows a run.
 
 The Jellyfin side is one library: Dashboard → Libraries → add a *Music* library named e.g. "Audiobooks (TV)" over `/data/media/audiobooks-tv` — see [APP-CONFIG.md § 4.1](APP-CONFIG.md#41-jellyfin-media-server). Chapter navigation exists only in the web's Books library; the TV gets resume.
 
