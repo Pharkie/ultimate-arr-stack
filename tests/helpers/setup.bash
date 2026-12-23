@@ -18,14 +18,6 @@ get_compose_files() {
     echo "${files[@]}"
 }
 
-# Extract all host ports from compose files (left side of "HOST:CONTAINER")
-get_all_ports() {
-    for f in $(get_compose_files); do
-        grep -E '^\s+-\s*"?[0-9]+:[0-9]+"?\s*$' "$f" 2>/dev/null | \
-            sed -E 's/^[[:space:]]*-[[:space:]]*"?([0-9]+):.*/\1/'
-    done
-}
-
 # Extract all static IPs from compose files
 get_all_ips() {
     for f in $(get_compose_files); do
