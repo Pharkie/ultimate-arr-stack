@@ -283,7 +283,7 @@ This happened for real on 2026-08-01 (~20:30 BST): a single `--remove-orphans` r
 
 The same split has a second face: **recreate a service only via the file that defines it.** Attachments and settings that live in one file are silently dropped if the container is ever brought up through another path — e.g. traefik's `traefik-lan` macvlan (its `192.168.1.11` LAN presence) exists only in `docker-compose.traefik.yml`; a traefik container created without that file comes up bridge-only and **every `.lan` URL dies while the container still reports healthy** (also observed 2026-08-01).
 
-**Guard against it:** put `COMPOSE_IGNORE_ORPHANS=true` in `.env` (new installs have it from `.env.example`). Docker then stops suggesting the flag, and `up` refuses it.
+**Guard against it:** put `COMPOSE_IGNORE_ORPHANS=true` in `.env` (new installs have it from `.env.example`). Docker then stops suggesting the flag, and `up` refuses it. `down` doesn't: `down --remove-orphans` still deletes every container.
 
 If you actually need to prune an orphan, remove that one container by name with `docker rm`.
 

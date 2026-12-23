@@ -51,7 +51,7 @@ If you change that password later, run the same command with the new one and it 
 Preview what it will do without making changes:
 
 ```bash
-./scripts/configure-apps.sh --dry-run
+QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh --dry-run
 ```
 
 Useful flags and knobs (the full list is in the script's header, `./scripts/configure-apps.sh --help`):

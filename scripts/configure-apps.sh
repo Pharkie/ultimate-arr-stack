@@ -371,7 +371,11 @@ configure_qbittorrent() {
     # and without it none of the state reads below are possible.
     local http_code
     if ! qbit_auth "$QBIT_URL" "$QBIT_USERNAME" "$QBIT_PASSWORD" "$QBIT_COOKIE"; then
-        fail "qBittorrent: authentication failed (check QBIT_USERNAME/QBIT_PASSWORD)"
+        if $QBIT_PASSWORD_TEMPORARY; then
+            fail "qBittorrent: needs your password. Run: QBIT_PASSWORD='yourpassword' ./scripts/configure-apps.sh"
+        else
+            fail "qBittorrent: authentication failed (check QBIT_USERNAME/QBIT_PASSWORD)"
+        fi
         return
     fi
 
