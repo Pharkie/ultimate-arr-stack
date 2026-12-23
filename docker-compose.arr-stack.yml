@@ -233,7 +233,9 @@ services:
       - PGID=${PGID}
       - TZ=${TZ}
       - WEBUI_PORT=8085
-      - DOCKER_MODS=ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest
+      # Pinned like an image: the mod is code fetched at every start. The
+      # weekly update check reads DOCKER_MODS too.
+      - DOCKER_MODS=ghcr.io/vuetorrent/vuetorrent-lsio-mod:2.40.0
     # Wait for the VPN tunnel before the image's own start-up. At boot Docker
     # starts every container at once (depends_on orders only `compose up`), so
     # this one can start before gluetun's tunnel is up. The image's
@@ -348,7 +350,7 @@ services:
   # Access: prowlarr.lan | prowlarr.yourdomain.com | NAS_IP:9696
   # ═══════════════════════════════════════════════════════════════════════════
   prowlarr:
-    image: lscr.io/linuxserver/prowlarr:3.1.0
+    image: lscr.io/linuxserver/prowlarr:3.2.1
     container_name: prowlarr
     <<: *lsio-security
     network_mode: "service:gluetun"

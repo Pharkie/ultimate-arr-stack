@@ -177,6 +177,23 @@ get_service_block() {
     done
 }
 
+# A LinuxServer mod is code fetched at every container start, so it is pinned
+# like an image. VueTorrent's sat on :latest until 23 Dec 2026.
+@test "all DOCKER_MODS are pinned (no :latest, no missing tags)" {
+    local found=0
+    for f in $(get_compose_files); do
+        local fname mod
+        fname=$(basename "$f")
+        while IFS= read -r mod; do
+            [[ -z "$mod" ]] && continue
+            found=$((found + 1))
+            [[ "$mod" == *":latest" ]] && fail "DOCKER_MODS '$mod' in $fname uses :latest"
+            [[ "${mod##*/}" != *":"* ]] && fail "DOCKER_MODS '$mod' in $fname has no version tag"
+        done < <(sed -nE 's/^[[:space:]]*-?[[:space:]]*DOCKER_MODS[=:][[:space:]]*//p' "$f" | tr -d "\"'" | tr '|' '\n')
+    done
+    [[ $found -gt 0 ]] || fail "no DOCKER_MODS found: the test reads nothing"
+}
+
 # ===========================================================================
 # Architecture rules, checked on the RENDERED compose model
 # ===========================================================================

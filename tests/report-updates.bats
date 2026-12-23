@@ -65,6 +65,16 @@ sync() {
     assert_output --partial '| app | `1.2.0` | `1.3.0` | `docker-compose.example.yml` |'
 }
 
+# A LinuxServer mod is pinned like an image and must be checked like one.
+@test "report-updates: a DOCKER_MODS pin behind is a row with its file" {
+    printf 'services:\n  x:\n    image: example/app:1.3.0\n    environment:\n      - DOCKER_MODS=example/mod:1.2.0\n' \
+        > "$T/repo/docker-compose.example.yml"
+    hub_tags 1.3.0 1.2.0
+    report
+    assert_equal "$status" 10
+    assert_output --partial '| mod | `1.2.0` | `1.3.0` | `docker-compose.example.yml` |'
+}
+
 @test "report-updates: everything current is exit 0" {
     pin_image example/app:1.3.0
     hub_tags 1.3.0 1.2.0

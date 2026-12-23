@@ -58,7 +58,7 @@ fi
 image_rows=()
 while read -r name tag _ newest _; do
     [[ -z "$name" ]] && continue
-    file=$(grep -lE "image:[[:space:]]*([^[:space:]]*/)?${name}:${tag}([[:space:]]|$)" \
+    file=$(grep -lE "(image:[[:space:]]*|DOCKER_MODS[=:][^[:space:]]*)([^[:space:]|]*/)?${name}:${tag}([[:space:]|\"']|$)" \
            "$repo_root"/docker-compose*.yml 2>/dev/null | head -1)
     image_rows+=("| ${name} | \`${tag}\` | \`${newest}\` | ${file:+\`$(basename "$file")\`} |")
 done < <(sed -n 's/.*UPDATE: //p' <<< "$raw")
