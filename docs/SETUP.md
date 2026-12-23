@@ -41,7 +41,7 @@ Decide how you'll access your media stack:
 - Storage for media files
 
 ### Software & Services
-- **Docker** - Preinstalled on UGOS; one-click install from app store on Synology/QNAP
+- **Docker** - On Debian 13 (the tested setup) install Docker Engine and the Compose plugin from [Docker's own apt repository](https://docs.docker.com/engine/install/debian/). Preinstalled on UGOS (no longer tested); one-click install from app store on Synology/QNAP
   <details>
   <summary><strong>New to Docker?</strong></summary>
 
@@ -187,7 +187,9 @@ First, set up the folder structure for your media and get the files from this Gi
 > **Just want to try it?** You can clone this repo directly instead of forking. You'll still get updates via `git pull`, but can't push your own changes.
 
 <details>
-<summary><strong>Ugreen NAS (UGOS)</strong></summary>
+<summary><strong>Ugreen NAS (UGOS, no longer tested)</strong></summary>
+
+> The stack ran on UGOS until 23 December 2026 and is tested only on Debian 13 since. These steps are as they were then.
 
 Docker comes preinstalled on UGOS - no installation needed! Folders created via SSH don't appear in UGOS Files app, so create top-level folders via GUI.
 
@@ -273,7 +275,14 @@ sudo chown -R 1000:1000 "$NAS_STACK_DIR"
 </details>
 
 <details>
-<summary><strong>Linux Server / Generic</strong></summary>
+<summary><strong>Debian 13 / Linux server (tested on Debian 13)</strong></summary>
+
+On Debian 13, three settings differ from a NAS's defaults:
+- **`LAN_INTERFACE`** in `.env`: Debian names network ports by hardware (`enp2s0` and the like), not `eth0`. Check with `ip -br link`.
+- **`PGID`** must be a group the host has: `getent group <name>` gives its number.
+- **`RENDER_GROUP_ID`** for hardware transcoding: `getent group render | cut -d: -f3`. Debian's number differs from UGOS's.
+
+**Moving from UGOS with your data:** UGOS grants share access with its own permission system, which Debian doesn't read. After the move, `PUID` must be able to read your media and stack folders through plain Unix permissions, for example `sudo chgrp <your PGID group> /volume1/data /volume1/docker && sudo chmod 770 /volume1/data /volume1/docker`. Without it every service sees an empty `/data`. Also, `/tmp` is in RAM on Debian 13, so `arr-backup.sh` stages its archive in memory unless you give it a folder.
 
 ```bash
 # Install git if needed

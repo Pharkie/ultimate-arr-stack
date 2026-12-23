@@ -234,6 +234,28 @@ services:
       - TZ=${TZ}
       - WEBUI_PORT=8085
       - DOCKER_MODS=ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest
+    # Wait for the VPN tunnel before the image's own start-up. At boot Docker
+    # starts every container at once (depends_on orders only `compose up`), so
+    # this one can start before gluetun's tunnel is up. The image's
+    # docker-mods step then fetches VueTorrent with curls that have no connect
+    # timeout: a connection opened before the tunnel keeps its pre-tunnel
+    # source address, gets no answer, and waits out the kernel's SYN retries,
+    # about 2 minutes, before qBittorrent starts (23 Dec 2026). Each short try
+    # here opens a fresh connection, so the first one after the tunnel is up
+    # gets through. With no way out after about 2 minutes it starts anyway.
+    # exec, because s6-overlay's /init must run as PID 1.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        n=0
+        until curl -s -o /dev/null --connect-timeout 3 --max-time 6 https://ghcr.io/v2/; do
+          n=$$((n + 1))
+          if [ "$$n" -ge 24 ]; then echo "[vpn-wait] no way out after 24 tries; starting anyway"; break; fi
+          sleep 2
+        done
+        [ "$$n" -gt 0 ] && echo "[vpn-wait] waited $$n tries for the tunnel"
+        exec /init
     volumes:
       - qbittorrent-config:/config
       - ${MEDIA_ROOT}:/data
