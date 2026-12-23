@@ -13,6 +13,7 @@ A full review of the repo, and the first time a new install was tested from star
 - **FlareSolverr is used.** The script added it to Prowlarr with no tag, and Prowlarr ignores one without. Put the tag `flaresolverr` on each indexer behind Cloudflare.
 - **qBittorrent's temporary password is no longer saved in the other apps**, which cut them off at its next restart. The script now tests the download clients already there. If you changed the password, run it with `QBIT_PASSWORD='yourpassword'` and it updates all three apps.
 - **The Seerr steps mention Default Server.** Without it Seerr approves a request and sends it nowhere.
+- **`configure-apps.sh` checks that Sonarr and Radarr can write to their media folders.** After my own NAS moved from UGOS to Debian 13, the films folder had no permissions left. Radarr called it accessible, Jellyfin still played from it, and new requests went nowhere. The guide's steps for that move now cover it.
 - **`check-network.sh` finds address clashes.** It names any Docker network using this stack's addresses and says how to free them.
 
 ### Fixed: backup and restore

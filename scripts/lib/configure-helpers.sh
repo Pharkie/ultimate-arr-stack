@@ -717,6 +717,20 @@ only_warnings() {
     json_extract "$1" "sys.exit(0 if isinstance(data, list) and data and all(f.get('isWarning') for f in data) else 1)"
 }
 
+# check_writable NAME PATH: can the app, as the user it runs as, use its media
+# folder? The app's API calls a folder it can't open "accessible", because that
+# only means it exists. Without -u this would ask as root, which can open it.
+check_writable() {
+    local container rc=0
+    container=$(tr '[:upper:]' '[:lower:]' <<< "$1")
+    docker exec -u abc "$container" sh -c '[ -r "$1" ] && [ -w "$1" ] && [ -x "$1" ]' sh "$2" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) verbose "$1 can write to $2" ;;
+        1) fail "$1 can't write to $2, so it can't add anything there. See \"Can't Write to Its Media Folder\" in docs/TROUBLESHOOTING.md" ;;
+        *) fail "$1: could not check that it can write to $2" ;;
+    esac
+}
+
 # Add qBittorrent or SABnzbd to an app, or test the one that is there.
 #
 # Usage:
@@ -981,6 +995,7 @@ configure_arr_service() {
             fail "${name}: add root folder ${root_path}$(api_reason "$root_resp")"
         fi
     fi
+    check_writable "$name" "$root_path"
 
     # --- Download client: qBittorrent ---
     # Sonarr/Radarr sit on the bridge; the clients listen inside gluetun's

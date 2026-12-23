@@ -16,6 +16,7 @@ setup() {
     # Counters the output helpers increment.
     CONFIGURED=0; SKIPPED=0; FAILED=0; WOULD=0
     unset DRY_RUN VERBOSE API_MAX_TIME
+    docker() { return 0; }
     # The helpers and bats-support both define fail(). Sourced last, the
     # helpers' one (print ✗, count, return 0) used to win for the assertions
     # too, so no assert_* or refute_* in this file could ever fail. Keep both
@@ -44,6 +45,8 @@ stub_curl() {
     STUB_RC="$1"; STUB_OUT="$2"
     curl() {
         echo "$*" >> "$CALLS"
+        # Read the piped config as curl does, or the writer gets a broken pipe
+        if [ -p /dev/stdin ]; then cat > /dev/null; fi
         printf '%s' "$STUB_OUT"
         return "$STUB_RC"
     }
@@ -1195,6 +1198,24 @@ print(sorted(c), c["current_network_interface"], c["excluded_file_names"].split(
     refute_output --partial "already configured"
     run ensure_custom_format "http://x" "K: k" "Sonarr" "Example" 10 '[]'
     assert_output --partial "✗ Sonarr: score Example"
+}
+
+@test "a media folder the app can't write to is a ✗, though the app calls it accessible" {
+    GET_rootfolder='[{"path":"/data/media/movies","accessible":true}]'; stub_app; SABNZBD_RUNNING=false; NAS_IP=x
+    wait_for_service() { return 0; }
+    docker() { echo "docker $*" >> "$CALLS"; return 1; }
+    run configure_arr_service "Radarr" 7878 k /data/media/movies movies renameMovies '[]' '{}'
+    assert_output --partial "✗ Radarr can't write to /data/media/movies"
+    # Asked as the app's own user: root can open a folder the app can't
+    grep -q '^docker exec -u abc radarr .* /data/media/movies$' "$CALLS"
+
+    docker() { return 126; }
+    run check_writable Radarr /data/media/movies
+    assert_output --partial "✗ Radarr: could not check"
+
+    docker() { return 0; }
+    run check_writable Radarr /data/media/movies
+    assert_output ""
 }
 
 @test "a refused root folder says why" {

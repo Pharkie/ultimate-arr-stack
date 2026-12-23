@@ -236,7 +236,16 @@ Two settings to know about when you reach them:
 - **`RENDER_GROUP_ID`** for hardware transcoding: `getent group render | cut -d: -f3` prints it.
 - **`LAN_INTERFACE`** (+ local DNS only): Debian names network ports by hardware (`enp2s0` and the like), not `eth0`. `ip route get 1.1.1.1` shows yours after the word `dev`.
 
-**Moving from UGOS with your data:** UGOS grants share access with its own permission system, which Debian doesn't read. After the move, `PUID` must be able to read your media and stack folders through plain Unix permissions, for example `sudo chgrp <your PGID group> /volume1/data /volume1/docker && sudo chmod 770 /volume1/data /volume1/docker`. Without it every service sees an empty `/data`. Also, `/tmp` is in RAM on Debian 13, so `arr-backup.sh` stages its archive in memory unless you give it a folder.
+**Moving from UGOS with your data:** UGOS grants share access with its own permission system, which Debian doesn't read. Before you start the stack, let `PUID` and `PGID` in, here `1000`:
+
+```bash
+sudo chgrp 1000 /volume1/data /volume1/docker
+sudo chmod 770 /volume1/data /volume1/docker
+sudo chown -R 1000:1000 /volume1/data/media /volume1/data/torrents /volume1/data/usenet
+sudo chmod -R u+rwX /volume1/data/media /volume1/data/torrents /volume1/data/usenet
+```
+
+Without the first two, every service sees an empty `/data`. Without the last two, Jellyfin may play your films while Radarr can't add one. Also, `/tmp` is in RAM on Debian 13, so `arr-backup.sh` stages its archive in memory unless you give it a folder.
 
 </details>
 
