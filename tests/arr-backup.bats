@@ -18,10 +18,12 @@
 # The database tests use real SQLite files. The docker stub answers the *arr
 # API the way Sonarr 4 does, and runs the script's own python helper here with
 # the container paths mapped, so the copy, snapshot and integrity check under
-# test are the real ones. Those tests skip without python3.
+# test are the real ones.
 
 setup() {
     load helpers/setup
+    # Every volume copy runs the script's python helper
+    command -v python3 &>/dev/null || skip "python3 is not installed"
     unset HA_WEBHOOK_URL
 
     STACK="$BATS_TEST_TMPDIR/stack"
@@ -34,12 +36,13 @@ setup() {
     export ARR_BACKUP_STAGING_ROOT="$BATS_TEST_TMPDIR/staging"
     mkdir -p "$ARR_BACKUP_STAGING_ROOT"
 
-    # What the docker stub reads. By default the database apps' volumes do
-    # not exist, so the archive-naming tests below need no python3.
+    # What the docker stub reads. By default the database apps and
+    # the optional extras are not installed: no volume and no container.
     export STUB_LOG="$BATS_TEST_TMPDIR/docker.log"
     export FAKE_VOLUMES="$BATS_TEST_TMPDIR/volumes"
     export ARR_STATE="$BATS_TEST_TMPDIR/arr-state"
-    export MISSING_VOLUMES="sonarr-config radarr-config jellyfin-config"
+    export MISSING_VOLUMES="sonarr-config radarr-config jellyfin-config beszel-data tailscale-state"
+    export INSTALLED=""
     export FAIL_VOLUMES=""
     export DOWN_CONTAINERS=""
     export ARR_COMMAND_STATUS="completed"
@@ -65,10 +68,9 @@ teardown() {
 
 # Covers every docker call the script makes, and logs them to $STUB_LOG.
 #   volume inspect  fails for suffixes in $MISSING_VOLUMES
-#   run alpine ...  the plain per-volume copy: writes one file into the /backup
-#                   mount, under the `mkdir -p /backup/<suffix>` of its sh -c
-#                   command; fails for suffixes in $FAIL_VOLUMES
-#   run python:...  runs the script's helper with python3 here, each container
+#   container inspect  succeeds only for containers in $INSTALLED
+#   run python:...  fails for volumes in $FAIL_VOLUMES; gives a volume with no
+#                   fixture one config.xml; otherwise runs the script's helper with python3 here, each container
 #                   path mapped to its mount (a named volume is a directory
 #                   under $FAKE_VOLUMES)
 #   exec APP cat    APP's config.xml (ApiKey key-APP), or a zip it wrote
@@ -85,6 +87,7 @@ listed() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 
 case "$1" in
   volume) listed "$MISSING_VOLUMES" "${3#*_}" && exit 1; exit 0 ;;
+  container) listed "$INSTALLED" "$3"; exit $? ;;
   inspect) exit 0 ;;
   ps) printf '%s\n' gluetun pihole sonarr radarr prowlarr qbittorrent jellyfin sabnzbd; exit 0 ;;
   exec)
@@ -172,27 +175,29 @@ case "$1" in
       python:*)
         [ "$1" = python3 ] && [ "$2" = -c ] || exit 1
         code="$3"; shift 3
+        for m in "${mounts[@]}"; do
+          case "$m" in
+            /*) ;;
+            *) vol="${m%%:*}"
+               if listed "$FAIL_VOLUMES" "${vol#*_}"; then
+                 echo "cannot read /source" >&2
+                 exit 1
+               fi
+               if [ ! -d "$FAKE_VOLUMES/$vol" ]; then
+                 mkdir -p "$FAKE_VOLUMES/$vol"
+                 printf 'config for %s\n' "${vol#*_}" > "$FAKE_VOLUMES/$vol/config.xml"
+               fi ;;
+          esac
+        done
         args=()
         for a in "$@"; do args+=("$(to_host "$a")"); done
         exec python3 -c "$code" "${args[@]}" ;;
-      *)
-        suffix=$(printf '%s' "${3:-}" | sed -n 's|^mkdir -p /backup/\([^ ]*\) .*|\1|p')
-        backup=$(to_host /backup)
-        [ -n "$suffix" ] && [ "$backup" != /backup ] || exit 1
-        if listed "$FAIL_VOLUMES" "$suffix"; then
-          echo "cp: can't open '/source/$suffix': Permission denied" >&2
-          exit 1
-        fi
-        mkdir -p "$backup/$suffix" && printf 'config for %s\n' "$suffix" > "$backup/$suffix/config.xml" ;;
+      *) exit 1 ;;
     esac ;;
   *) exit 0 ;;
 esac
 STUB
     chmod +x "$STUB_BIN/docker"
-}
-
-need_python() {
-    command -v python3 &>/dev/null || skip "python3 is not installed"
 }
 
 # Real SQLite fixtures:
@@ -412,8 +417,8 @@ run_backup() {
     run_backup --tar "$DEST"
     [ "$status" -eq 1 ]
     assert_output --partial "Backing up sabnzbd-config... FAILED"
-    assert_output --partial "Summary: 7 backed up, 3 skipped, 1 failed"
-    assert_output --partial "Exiting 1: 1 item(s) failed to back up"
+    assert_output --partial "Summary: 8 backed up, 5 skipped, 1 failed"
+    assert_output --partial "Exiting 1: 1 problem(s)"
 
     run tar -tzf "$ARCHIVE"
     assert_success
@@ -432,8 +437,7 @@ run_backup() {
 # --- Sonarr and Radarr: their own Backup command, never a file copy ---
 
 @test "sonarr and radarr: each app's own backup zip, checked, then deleted from the app" {
-    need_python
-    export MISSING_VOLUMES="jellyfin-config"
+    export MISSING_VOLUMES="jellyfin-config beszel-data tailscale-state"
     make_fixtures sonarr radarr
     # A manual backup someone made in the UI: not this run's, so left alone
     mkdir -p "$ARR_STATE/sonarr/manual"
@@ -476,8 +480,7 @@ run_backup() {
 
 # The integrity check is a guard: prove it can fail.
 @test "an *arr backup whose database fails integrity_check fails that volume, and exit 1" {
-    need_python
-    export MISSING_VOLUMES="jellyfin-config"
+    export MISSING_VOLUMES="jellyfin-config beszel-data tailscale-state"
     make_fixtures corrupt-sonarr radarr
 
     run_backup --tar "$DEST"
@@ -495,14 +498,14 @@ run_backup() {
 }
 
 @test "an *arr that is down, or whose Backup command fails or hangs, fails its volume and exit 1" {
-    export MISSING_VOLUMES="jellyfin-config"
+    export MISSING_VOLUMES="jellyfin-config beszel-data tailscale-state"
     export DOWN_CONTAINERS="sonarr"
     export ARR_COMMAND_STATUS="failed"
     run_backup --tar "$DEST"
     [ "$status" -eq 1 ]
     assert_output --partial "Backing up sonarr-config... FAILED (sonarr is not running)"
     assert_output --partial "Backing up radarr-config... FAILED (radarr's Backup command failed)"
-    assert_output --partial "Exiting 1: 2 item(s) failed to back up"
+    assert_output --partial "Exiting 1: 2 problem(s)"
     [ -f "$ARCHIVE" ]
 
     export DOWN_CONTAINERS=""
@@ -516,8 +519,7 @@ run_backup() {
 # --- Jellyfin: a database snapshot, and the config a re-scan cannot rebuild ---
 
 @test "jellyfin: the database is snapshotted with what is only in its WAL; config kept, rebuildables left out" {
-    need_python
-    export MISSING_VOLUMES="sonarr-config radarr-config"
+    export MISSING_VOLUMES="sonarr-config radarr-config beszel-data tailscale-state"
     make_fixtures jellyfin
     local vol="$FAKE_VOLUMES/testprefix_jellyfin-config"
     # Not a blind test: the newest row really is only in the -wal
@@ -548,8 +550,7 @@ run_backup() {
 }
 
 @test "jellyfin: a database that cannot be read fails the volume, leaves no half copy, and exit 1" {
-    need_python
-    export MISSING_VOLUMES="sonarr-config radarr-config"
+    export MISSING_VOLUMES="sonarr-config radarr-config beszel-data tailscale-state"
     make_fixtures jellyfin
     printf 'SQLite format 3\000 but not really a database' \
         > "$FAKE_VOLUMES/testprefix_jellyfin-config/data/jellyfin.db"
@@ -565,7 +566,6 @@ run_backup() {
 
 # The script may read live volumes and call the apps' own API, nothing more.
 @test "live volumes are only mounted read-only, and the only API writes are Backup and its delete" {
-    need_python
     export MISSING_VOLUMES=""
     make_fixtures sonarr radarr jellyfin
     run_backup --tar "$DEST"
@@ -574,7 +574,7 @@ run_backup() {
     # Every named-volume mount of every container run ends :ro (the jellyfin
     # one included: it is in the log)
     grep -qE '^run testprefix_jellyfin-config:/source' "$STUB_LOG"
-    run grep -oE ' testprefix_[^ ]+' "$STUB_LOG"
+    run grep -oE ' (testprefix|tailscale)_[^ ]+' "$STUB_LOG"
     assert_success
     while read -r mount; do
         [[ "$mount" == *:ro ]] || { echo "not read-only: $mount"; false; }
@@ -613,4 +613,243 @@ run_backup() {
     [ -n "$critical" ]
     [ -n "$services" ]
     assert_equal "$critical" "$services"
+}
+
+# --- A backup that isn't complete says so (fixtures: a stubbed webhook) ---
+
+# Alerts go to $BATS_TEST_TMPDIR/curl.log, one argument a line
+stub_webhook() {
+    printf 'HA_WEBHOOK_URL=http://ha.example.invalid/api/webhook/test-hook\n' >> "$STACK/.env"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" >> "%s"\n' "$BATS_TEST_TMPDIR/curl.log" > "$STUB_BIN/curl"
+    chmod +x "$STUB_BIN/curl"
+}
+alerts() { grep -c 'Backup Failed' "$BATS_TEST_TMPDIR/curl.log" 2>/dev/null || true; }
+
+stub() { printf '#!/bin/bash\n%s\n' "$2" > "$STUB_BIN/$1"; chmod +x "$STUB_BIN/$1"; }
+
+@test "Docker out of reach: an alert and exit 1, and nothing at the destination is touched" {
+    stub_webhook
+    stub docker 'echo "permission denied: docker.sock" >&2; exit 1'
+    printf 'good\n' > "$ARCHIVE"
+    touch -t 202001010000 "$DEST/arr-stack-backup-20200101.tar.gz"
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    assert_output --partial "Cannot talk to Docker"
+    [ "$(alerts)" -eq 1 ]
+    [ "$(cat "$ARCHIVE")" = good ]
+    [ -e "$DEST/arr-stack-backup-20200101.tar.gz" ]
+}
+
+@test "no volume under this prefix: an alert and exit 1, not a row of skips" {
+    stub_webhook
+    export MISSING_VOLUMES="gluetun-config qbittorrent-config sabnzbd-config prowlarr-config bazarr-config pihole-etc-pihole uptime-kuma-data beszel-data tailscale-state seerr-config overseerr-config sonarr-config radarr-config jellyfin-config"
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    assert_output --partial "no volume named testprefix_* was found"
+    [ "$(alerts)" -eq 1 ]
+}
+
+@test "a missing volume fails when its app is installed, and is skipped when it isn't" {
+    export INSTALLED="beszel"
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    assert_output --partial "Backing up beszel-data... FAILED (beszel is installed, but there is no volume testprefix_beszel-data)"
+    assert_output --partial "Skipping tailscale-state (volume not found)"
+}
+
+@test "a full destination: an alert and exit 1, the archive kept, old ones kept" {
+    stub_webhook
+    stub df 'echo header; echo "disk 100 99 1 99% /x"'
+    touch -t 202001010000 "$DEST/arr-stack-backup-20200101.tar.gz"
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    assert_output --partial "not enough space at $DEST (1MB free"
+    [ "$(alerts)" -eq 1 ]
+    grep -q 'not enough space' "$BATS_TEST_TMPDIR/curl.log"
+    [ -f "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-$STAMP.tar.gz" ]
+    [ -e "$DEST/arr-stack-backup-20200101.tar.gz" ]
+}
+
+@test "a copy cut short: exit 1, and today's good archive is not replaced" {
+    printf 'good\n' > "$ARCHIVE"
+    touch -t 202001010000 "$DEST/arr-stack-backup-20200101.tar.gz"
+    # Only the copy to the destination is cut short; the script copies .env too
+    stub cp 'case "${!#}" in *.partial) printf half > "${!#}"; exit 0 ;; esac; exec /bin/cp "$@"'
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    assert_output --partial "could not write the archive to $DEST"
+    [ "$(cat "$ARCHIVE")" = good ]
+    [ -e "$DEST/arr-stack-backup-20200101.tar.gz" ]
+    [ -z "$(find "$DEST" -name '*.partial')" ]
+    [ -f "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-$STAMP.tar.gz" ]
+}
+
+@test "a destination that does not exist: an alert and exit 1, the archive kept" {
+    stub_webhook
+    run_backup --tar "$BATS_TEST_TMPDIR/unplugged"
+    [ "$status" -eq 1 ]
+    assert_output --partial "unplugged does not exist"
+    [ "$(alerts)" -eq 1 ]
+    [ -f "$ARR_BACKUP_STAGING_ROOT/arr-stack-backup-$STAMP.tar.gz" ]
+}
+
+@test "old archives stay when the new one is incomplete or cannot be made" {
+    touch -t 202001010000 "$DEST/arr-stack-backup-20200101.tar.gz"
+    export FAIL_VOLUMES="sabnzbd-config"
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    [ -e "$DEST/arr-stack-backup-20200101.tar.gz" ]
+
+    export FAIL_VOLUMES=""
+    stub tar 'exit 2'
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    assert_output --partial "the archive could not be created"
+    [ -e "$DEST/arr-stack-backup-20200101.tar.gz" ]
+}
+
+@test "an incomplete second run does not replace the day's complete archive" {
+    run_backup --tar "$DEST"
+    assert_success
+    export FAIL_VOLUMES="sabnzbd-config"
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    run tar -tzf "$ARCHIVE"
+    assert_output --partial "sabnzbd-config/config.xml"
+    [ -f "$DEST/arr-stack-backup-$STAMP-incomplete.tar.gz" ]
+}
+
+@test "only the user who ran the backup can read it" {
+    umask 022
+    run_backup --tar "$DEST"
+    assert_success
+    [ "$(ls -l "$ARCHIVE" | cut -c1-10)" = "-rw-------" ]
+}
+
+# --- The other apps' databases, as snapshots ---
+
+@test "prowlarr, bazarr, kuma and seerr: databases are snapshots, WAL included, not file copies" {
+    python3 - "$FAKE_VOLUMES" <<'PY'
+import os, shutil, sqlite3, sys
+for vol, rel in [("prowlarr-config", "prowlarr.db"), ("bazarr-config", "db/bazarr.db"),
+                 ("uptime-kuma-data", "kuma.db"), ("seerr-config", "db/db.sqlite3")]:
+    dst = os.path.join(sys.argv[1], "testprefix_" + vol, rel)
+    os.makedirs(os.path.dirname(dst))
+    live = dst + ".live"
+    c = sqlite3.connect(live, isolation_level=None)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA wal_autocheckpoint=0")
+    c.execute("CREATE TABLE t(v)")
+    c.execute("INSERT INTO t VALUES('checkpointed')")
+    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    c.execute("INSERT INTO t VALUES('only in the wal')")
+    shutil.copy(live, dst)
+    shutil.copy(live + "-wal", dst + "-wal")
+    c.close()
+    os.remove(live)
+PY
+    run_backup --tar "$DEST"
+    assert_success
+    assert_output --regexp "Backing up prowlarr-config\.\.\. OK \([^,]+, prowlarr\.db integrity ok\)"
+    tar -xzf "$ARCHIVE" -C "$BATS_TEST_TMPDIR"
+    local b="$BATS_TEST_TMPDIR/arr-stack-backup-$STAMP" db
+    for db in prowlarr-config/prowlarr.db bazarr-config/db/bazarr.db uptime-kuma-data/kuma.db seerr-config/db/db.sqlite3; do
+        [ ! -e "$b/$db-wal" ]
+        run sqlite_rows "$b/$db" "SELECT v FROM t ORDER BY rowid"
+        assert_output "$(printf 'checkpointed\nonly in the wal')"
+    done
+}
+
+@test "a damaged prowlarr database fails that volume, with an alert, and exit 1" {
+    stub_webhook
+    mkdir -p "$FAKE_VOLUMES/testprefix_prowlarr-config"
+    printf 'SQLite format 3\000 but not really a database' > "$FAKE_VOLUMES/testprefix_prowlarr-config/prowlarr.db"
+    run_backup --tar "$DEST"
+    [ "$status" -eq 1 ]
+    assert_output --partial "Backing up prowlarr-config... FAILED"
+    grep -q 'prowlarr-config' "$BATS_TEST_TMPDIR/curl.log"
+}
+
+@test "a database without a WAL is read with locks, so a writer cannot tear it" {
+    # Take the write lock on a rollback-journal database for the whole run. A
+    # reader that honours locks gives up; one that ignores them "succeeds".
+    mkdir -p "$BATS_TEST_TMPDIR/v"
+    sed -n "/<<'PY' || true/,/^PY\$/p" "$REPO_ROOT/scripts/arr-backup.sh" | sed '1d;$d' > "$BATS_TEST_TMPDIR/helper.py"
+    run python3 - "$BATS_TEST_TMPDIR" <<'PY'
+import os, sqlite3, subprocess, sys
+t = sys.argv[1]
+c = sqlite3.connect(t + "/v/history1.db", isolation_level=None)
+c.execute("CREATE TABLE t(v)")
+c.execute("BEGIN EXCLUSIVE")
+src = open(t + "/helper.py").read().replace("timeout=30", "timeout=0.1").replace("LOCK_WAIT = 60", "LOCK_WAIT = 0.1").replace("time.sleep(2)", "pass")
+r = subprocess.run([sys.executable, "-c", src, "tree", t + "/v", t + "/out",
+                    "%d:%d" % (os.getuid(), os.getgid()), "sabnzbd-config"], capture_output=True, text=True, timeout=30)
+print(r.stderr)
+sys.exit(0 if r.returncode and "locked" in r.stderr else 1)
+PY
+    assert_success
+}
+
+@test "a socket in a volume is left out and does not fail it" {
+    local vol="$FAKE_VOLUMES/testprefix_qbittorrent-config"
+    mkdir -p "$vol"
+    printf 'x' > "$vol/qBittorrent.conf"
+    mkfifo "$vol/ipc-socket"
+    run_backup --tar "$DEST"
+    assert_success
+    run tar -tzf "$ARCHIVE"
+    assert_output --partial "qbittorrent-config/qBittorrent.conf"
+    refute_output --partial "ipc-socket"
+}
+
+@test "Pi-hole goes in without its query history and downloaded lists" {
+    local vol="$FAKE_VOLUMES/testprefix_pihole-etc-pihole"
+    mkdir -p "$vol/listsCache"
+    printf 'x' | tee "$vol/pihole.toml" "$vol/pihole-FTL.db" "$vol/pihole-FTL.db-wal" "$vol/listsCache/list.1" >/dev/null
+    python3 -c 'import sqlite3,sys; sqlite3.connect(sys.argv[1]).execute("CREATE TABLE adlist(address)")' "$vol/gravity.db"
+    run_backup --tar "$DEST"
+    assert_success
+    run tar -tzf "$ARCHIVE"
+    assert_output --partial "pihole-etc-pihole/pihole.toml"
+    assert_output --partial "pihole-etc-pihole/gravity.db"
+    refute_output --partial "pihole-FTL.db"
+    refute_output --partial "listsCache"
+}
+
+@test "Tailscale's volume keeps its own project's name" {
+    export MISSING_VOLUMES="sonarr-config radarr-config jellyfin-config"
+    run_backup --tar "$DEST"
+    assert_success
+    grep -q '^run tailscale_tailscale-state:/source:ro ' "$STUB_LOG"
+    grep -q '^run testprefix_beszel-data:/source:ro ' "$STUB_LOG"
+}
+
+@test "the config files git ignores go in under stack-files" {
+    mkdir -p "$STACK/traefik/dynamic" "$STACK/pihole/dnsmasq.d" "$STACK/cloudflared"
+    printf 'x' | tee "$STACK/traefik/traefik.yml" "$STACK/traefik/dynamic/my.local.yml" \
+        "$STACK/pihole/dnsmasq.d/02-local-dns.conf" "$STACK/cloudflared/credentials.json" >/dev/null
+    run_backup --tar "$DEST"
+    assert_success
+    run tar -tzf "$ARCHIVE"
+    for f in traefik/traefik.yml traefik/dynamic/my.local.yml pihole/dnsmasq.d/02-local-dns.conf cloudflared/credentials.json; do
+        assert_output --partial "arr-stack-backup-$STAMP/stack-files/$f"
+    done
+}
+
+# A volume added to a compose file must be backed up, or named here as rebuilt.
+@test "every volume in the compose files is backed up or known to be rebuilt" {
+    local rebuilt=" jellyfin-cache duc-index dnscrypt-config configarr-repos " v
+    for v in $(sed -n '/^volumes:/,/^[a-z#]/s/^  \([a-z][a-z-]*\):.*/\1/p' "$REPO_ROOT"/docker-compose*.yml | sort -u); do
+        case "$rebuilt" in *" $v "*) continue ;; esac
+        grep -qE "(^  |[( ])$v( |\)|$)" "$REPO_ROOT/scripts/arr-backup.sh" || { echo "not backed up: $v"; false; }
+    done
+}
+
+@test "--test sends one test alert and backs nothing up" {
+    stub_webhook
+    run_backup --test
+    assert_success
+    grep -q 'backup alert test' "$BATS_TEST_TMPDIR/curl.log"
+    [ ! -e "$STUB_LOG" ]
+    [ -z "$(ls "$ARR_BACKUP_STAGING_ROOT")" ]
 }
