@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Added
 - **Traefik limits how often a stranger can guess a Jellyfin or Seerr password.** Over the Cloudflare tunnel, each address gets five tries, then one a minute. There was no limit before, and `ARCHITECTURE.md` wrongly said Cloudflare had one. Your own `vpn-services.yml` needs the new lines: see [UPGRADING.md](docs/UPGRADING.md).
 
+### Changed
+- **qBittorrent 5.3.2, SABnzbd 5.2.1, Radarr 7.1.2, Uptime Kuma 2.5.14, Beszel 0.22.** SABnzbd's update fixes several security holes.
+
 ## [1.24.0] - 2027-01-01
 
 Two optional settings for people who don't watch on the Jellyfin app for Android TV. Without them nothing changes.
