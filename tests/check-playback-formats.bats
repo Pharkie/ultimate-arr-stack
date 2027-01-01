@@ -16,7 +16,7 @@
 setup() {
     load helpers/setup
     command -v python3 >/dev/null || skip "python3 not installed"
-    unset HA_WEBHOOK_URL
+    unset HA_WEBHOOK_URL CAPABLE_PLAYER
 
     STACK="$BATS_TEST_TMPDIR/stack"
     mkdir -p "$STACK/scripts"
@@ -261,4 +261,38 @@ PY
     [ "$status" -eq 1 ]
     assert_output --partial "NOT CHECKED: Sonarr, Radarr"
     grep -q 'incomplete' "$HA_NOTICE"
+}
+
+# Cron gives the script no environment, so the setting has to come from .env.
+@test "CAPABLE_PLAYER=true in .env: nothing is reported, searched for or posted" {
+    printf 'HA_WEBHOOK_URL=http://ha.test/api/webhook/test\nCAPABLE_PLAYER="true"  # not the Jellyfin app\n' > "$STACK/.env"
+    run "$STACK/scripts/check-playback-formats.sh" --post --apply
+    assert_success
+    assert_output --partial "Player: handles Dolby Vision Profile 5 and DTS 6.1 (CAPABLE_PLAYER), so neither is reported"
+    assert_output --partial "4 files judged, 0 to replace"
+    assert_output --partial "Summary: 0 files to replace"
+    assert_output --partial "Notice: nothing to post"
+    [ "$(ha_posts)" -eq 0 ]
+    [ -z "$(commands)" ]
+}
+
+@test "CAPABLE_PLAYER=false in .env, or an .env without it: reported and searched for as before" {
+    local line
+    for line in "CAPABLE_PLAYER=false" "# CAPABLE_PLAYER=true"; do
+        echo "$line" > "$STACK/.env"
+        : > "$CURL_LOG"
+        run "$STACK/scripts/check-playback-formats.sh" --apply
+        assert_success
+        refute_output --partial "CAPABLE_PLAYER"
+        assert_output --partial "Summary: 4 files to replace"
+        [ "$(commands | wc -l | tr -d ' ')" -eq 2 ]
+    done
+}
+
+@test "CAPABLE_PLAYER set to anything else stops before any API call" {
+    echo "CAPABLE_PLAYER=yes" > "$STACK/.env"
+    run "$STACK/scripts/check-playback-formats.sh" --apply
+    assert_failure
+    assert_output --partial "CAPABLE_PLAYER must be true or false, got 'yes'"
+    [ ! -s "$CURL_LOG" ]
 }

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.24.0] - 2027-01-01
+
+Two optional settings for people who don't watch on the Jellyfin app for Android TV. Without them nothing changes.
+
+### Added
+- **`CAPABLE_PLAYER=true` in `.env` says your player handles Dolby Vision Profile 5, HDR10+ and DTS 6.1.** The Jellyfin app for Android TV doesn't, so `configure-apps.sh` scores all three `-1000` and Sonarr and Radarr refuse them. An mpv-based Jellyfin client on a Fire TV Cube played them all. With the setting on, Profile 5 scores `100` (above plain HDR10, below 8.1 at `500`) and the other two `0`. `check-playback-formats.sh` reads the same line from `.env`, so its weekly cron run no longer reports those files or searches for replacements. Radarr still refuses 4K remuxes.
+- **`KEEP_QUALITY_PROFILES` names quality profiles `configure-apps.sh` leaves alone.** It sets its scores in every profile, so each run undid the scores of a profile you had made yourself, and raised its upgrade-until score to 500. List the names, separated by commas, and it changes nothing in them.
+
 ## [1.23.0] - 2026-12-23
 
 A full review of the repo, and the first time a new install was tested from start to finish: on a clean Debian 13 machine, following the guide. It found seven faults that each stopped a new install, or broke a restore or requests, and they're fixed. Every pull request now tries a fresh install, so they stay fixed.

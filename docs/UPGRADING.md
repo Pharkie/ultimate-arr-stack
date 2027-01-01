@@ -79,6 +79,12 @@ git checkout v1.7.23
 
 Keep reading this page on GitHub, because the copy on your NAS changes with each checkout. At v1.9.0, run `git checkout main` and carry on with the steps for v1.9.0 or later.
 
+### v1.23.0 → v1.24.0
+
+Pull. Nothing to recreate, and nothing changes unless you add a setting.
+
+If your player handles Dolby Vision Profile 5, HDR10+ and DTS 6.1, or you have a quality profile you scored yourself, add the lines you need to `.env` before you next run `configure-apps.sh`. See [If your player isn't the Jellyfin app](APP-CONFIG-QUICK.md#if-your-player-isnt-the-jellyfin-app).
+
 ### v1.22.2 → v1.23.0
 
 Many fixes, and no app changes version. Nearly every container restarts, so DNS and downloads drop for a minute or two.

@@ -47,6 +47,10 @@ set -euo pipefail
 #     0 and a search would take nothing: replace it by hand.
 # Files Sonarr or Radarr have no mediainfo for are not judged.
 #
+# A player that isn't the Jellyfin Android TV client may handle both. Set
+# CAPABLE_PLAYER=true in .env, the setting configure-apps.sh reads too, and
+# neither is reported or searched for.
+#
 # One notice, level "info" (panel only), tag "playback-formats" so each
 # week's notice replaces the last. Nothing is posted when nothing is found.
 # Without --apply the check changes nothing in any app.
@@ -67,6 +71,11 @@ NAS_STACK_DIR="$(dirname "$SCRIPT_DIR")"
 if [ -z "${HA_WEBHOOK_URL:-}" ] && [ -f "$NAS_STACK_DIR/.env" ]; then
   HA_WEBHOOK_URL=$(sed -n 's/^HA_WEBHOOK_URL=//p' "$NAS_STACK_DIR/.env" | tail -n 1 | tr -d "\"'")
 fi
+# Same for CAPABLE_PLAYER, which may have a comment after it.
+if [ -z "${CAPABLE_PLAYER:-}" ] && [ -f "$NAS_STACK_DIR/.env" ]; then
+  CAPABLE_PLAYER=$(sed -n 's/^[[:space:]]*CAPABLE_PLAYER=//p' "$NAS_STACK_DIR/.env" | tail -n 1 | sed 's/[[:space:]]#.*//' | tr -d "\"'[:space:]")
+fi
+CAPABLE_PLAYER="${CAPABLE_PLAYER:-false}"
 LOG_FILE="$NAS_STACK_DIR/logs/check-playback-formats.log"
 MAX_LOG_LINES=2000
 
@@ -91,6 +100,12 @@ done
 
 log() { echo "[check-playback-formats] $1"; }
 
+# A typo read as "false" would queue searches to replace files that play.
+case "$CAPABLE_PLAYER" in
+  true|false) ;;
+  *) log "ERROR: CAPABLE_PLAYER must be true or false, got '$CAPABLE_PLAYER'"; exit 1 ;;
+esac
+
 echo ""
 echo "========================================"
 echo "Playback Format Check — $(date '+%Y-%m-%d %H:%M:%S')"
@@ -105,6 +120,9 @@ if $APPLY; then
   echo "Searches: QUEUED for Profile 5 files (--apply)"
 else
   echo "Searches: reported only (use --apply to queue them)"
+fi
+if [[ "$CAPABLE_PLAYER" == true ]]; then
+  echo "Player: handles Dolby Vision Profile 5 and DTS 6.1 (CAPABLE_PLAYER), so neither is reported"
 fi
 echo "========================================"
 
@@ -141,7 +159,7 @@ trap 'rm -f "$NOTICE_FILE"' EXIT
 
 # --- Main check (python3 for JSON processing) ---
 PY_STATUS=0
-python3 - "$VERBOSE" "$TEST" "$APPLY" "$SONARR_KEY" "$RADARR_KEY" "$NOTICE_FILE" "$NAS_STACK_DIR" << 'PYEOF' || PY_STATUS=$?
+python3 - "$VERBOSE" "$TEST" "$APPLY" "$SONARR_KEY" "$RADARR_KEY" "$NOTICE_FILE" "$NAS_STACK_DIR" "$CAPABLE_PLAYER" << 'PYEOF' || PY_STATUS=$?
 import json, subprocess, sys
 
 VERBOSE = sys.argv[1] == "true"
@@ -150,6 +168,7 @@ APPLY = sys.argv[3] == "true"
 SONARR_KEY, RADARR_KEY = sys.argv[4:6]
 NOTICE_FILE = sys.argv[6]
 NAS_STACK_DIR = sys.argv[7]
+CAPABLE_PLAYER = sys.argv[8] == "true"
 
 SONARR = ("http://localhost:8989", SONARR_KEY)
 RADARR = ("http://localhost:7878", RADARR_KEY)
@@ -193,7 +212,10 @@ EFFECT = {
 }
 
 def problems(media):
-    """The problems in one file's mediainfo, [] when it has none."""
+    """The problems in one file's mediainfo, [] when it has none or when the
+    player handles both formats."""
+    if CAPABLE_PLAYER:
+        return []
     found = []
     if (media.get("videoDynamicRangeType") or "").strip() == "DV":
         found.append(PROFILE5)

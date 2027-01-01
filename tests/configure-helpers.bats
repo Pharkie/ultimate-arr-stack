@@ -15,7 +15,7 @@ setup() {
     : > "$CALLS"
     # Counters the output helpers increment.
     CONFIGURED=0; SKIPPED=0; FAILED=0; WOULD=0
-    unset DRY_RUN VERBOSE API_MAX_TIME
+    unset DRY_RUN VERBOSE API_MAX_TIME CAPABLE_PLAYER KEEP_QUALITY_PROFILES
     docker() { return 0; }
     # The helpers and bats-support both define fail(). Sourced last, the
     # helpers' one (print ✗, count, return 0) used to win for the assertions
@@ -762,6 +762,116 @@ print(dv81[2], remux["fields"][0]["value"] == sys.argv[3], remux["required"], re
     assert_output "['Sonarr', 'Radarr']
 -1000 True True False
 500 True True True"
+}
+
+# ---- CAPABLE_PLAYER ---------------------------------------------------------
+
+# "<app> <format> <score>" for every format configure_arr_service sets up.
+all_scores() {
+    wait_for_service() { return 0; }
+    api_get() { echo '[]'; }
+    api_post() { echo '{}'; }
+    api_put() { return 0; }
+    ensure_cutoff_format_score() { echo "$3 upgrade-until $4" >> "$CALLS"; }
+    ensure_propers_not_preferred() { :; }
+    ensure_custom_format() { echo "$3 $4 $5" >> "$CALLS"; }
+    NAS_IP=x SABNZBD_RUNNING=false
+    configure_arr_service Sonarr 8989 k /data/media/tv tv renameEpisodes "" "{}" >/dev/null
+    configure_arr_service Radarr 7878 k /data/media/movies movies renameMovies "" "{}" >/dev/null
+    cat "$CALLS"
+}
+
+# What both apps get, with the three scores the setting changes filled in.
+expected_scores() {
+    local app
+    for app in Sonarr Radarr; do
+        printf "$app %s\n" "Reject ISO -10000" "DV (Profile 5) $1" "DV HDR10 (Profile 8.1) 500" \
+            "HDR10+ (no DV) $2" "DTS 6.1 $3" "Foreign dub first -1000"
+        if [[ "$app" == Radarr ]]; then echo "Radarr Remux 2160p -1000"; fi
+        printf "$app %s\n" "upgrade-until 500" "Repack/Proper 5" "Repack2 6" "Repack3 7"
+    done
+}
+
+@test "CAPABLE_PLAYER unset, empty or false: every score is the one for the Jellyfin app" {
+    unset CAPABLE_PLAYER
+    run all_scores
+    assert_output "$(expected_scores -1000 -1000 -1000)"
+    local value
+    for value in "" false; do
+        : > "$CALLS"
+        CAPABLE_PLAYER="$value"
+        run all_scores
+        assert_output "$(expected_scores -1000 -1000 -1000)"
+    done
+}
+
+@test "CAPABLE_PLAYER=true: Profile 5, HDR10+ and DTS 6.1 are allowed, and nothing else changes" {
+    CAPABLE_PLAYER=true
+    run all_scores
+    assert_output "$(expected_scores 100 0 0)"
+}
+
+# ---- KEEP_QUALITY_PROFILES --------------------------------------------------
+
+# Three profiles, none of them scored yet and all upgrading until 0.
+stub_kept_profiles() {
+    stub_profiles 1:0 2:0 3:0
+    local id
+    for id in 1 2 3; do
+        sed "s/\"p$id\"/\"$(sed -n "${id}p" <<< $'Standard\nMy 4K rips\nKids')\"/" "$PROFILES/$id" > "$PROFILES/new"
+        mv "$PROFILES/new" "$PROFILES/$id"
+    done
+    eval "$(declare -f api_get | sed '1s/api_get/profiles_get/')"
+    api_get() {
+        case "$1" in
+            */customformat) echo '[{"id":7,"name":"Example","specifications":[]}]' ;;
+            *) profiles_get "$@" ;;
+        esac
+    }
+}
+
+# The profile ids written to, in order.
+written() { sed -n 's#.*/qualityprofile/\([0-9]*\) .*#\1#p' "$CALLS" | tr '\n' ' '; }
+
+@test "KEEP_QUALITY_PROFILES: a named profile keeps its scores and its upgrade-until score" {
+    stub_kept_profiles
+    KEEP_QUALITY_PROFILES="My 4K rips , Kids"
+    run ensure_custom_format http://x k Radarr Example -1000 '[]'
+    refute_output --partial "✗"
+    run ensure_cutoff_format_score http://x k Radarr 500
+    refute_output --partial "✗"
+    run written
+    assert_output "1 1 "
+}
+
+@test "KEEP_QUALITY_PROFILES unset: every profile is scored" {
+    stub_kept_profiles
+    unset KEEP_QUALITY_PROFILES
+    run ensure_custom_format http://x k Radarr Example -1000 '[]'
+    run ensure_cutoff_format_score http://x k Radarr 500
+    run written
+    assert_output "1 2 3 1 2 3 "
+}
+
+@test "KEEP_QUALITY_PROFILES: keeping every profile is not a failure" {
+    stub_kept_profiles
+    KEEP_QUALITY_PROFILES="Standard,My 4K rips,Kids"
+    run ensure_custom_format http://x k Radarr Example -1000 '[]'
+    refute_output --partial "✗"
+    run ensure_cutoff_format_score http://x k Radarr 500
+    refute_output --partial "✗"
+    [ ! -s "$CALLS" ]
+}
+
+@test "KEEP_QUALITY_PROFILES: the run says what it leaves alone, and which name it can't find" {
+    stub_kept_profiles
+    KEEP_QUALITY_PROFILES="My 4K rips,My 4k ripz"
+    run report_kept_profiles http://x k Radarr
+    assert_output "  - Radarr: quality profile 'My 4K rips' left as you set it
+  - Radarr: no quality profile called 'My 4k ripz' here to leave alone"
+    unset KEEP_QUALITY_PROFILES
+    run report_kept_profiles http://x k Radarr
+    assert_output ""
 }
 
 # ---- Remux 2160p (Radarr) ---------------------------------------------------
