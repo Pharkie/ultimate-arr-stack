@@ -229,7 +229,7 @@ services:
   # Access: qbit.lan | qbit.yourdomain.com | NAS_IP:8085
   # ═══════════════════════════════════════════════════════════════════════════
   qbittorrent:
-    image: lscr.io/linuxserver/qbittorrent:5.3.1
+    image: lscr.io/linuxserver/qbittorrent:5.3.2
     container_name: qbittorrent
     <<: *lsio-security
     network_mode: "service:gluetun"
@@ -293,7 +293,7 @@ services:
   # Access: sabnzbd.lan | sabnzbd.yourdomain.com | NAS_IP:8082
   # ═══════════════════════════════════════════════════════════════════════════
   sabnzbd:
-    image: lscr.io/linuxserver/sabnzbd:5.2.0
+    image: lscr.io/linuxserver/sabnzbd:5.2.1
     container_name: sabnzbd
     <<: *lsio-security
     network_mode: "service:gluetun"
@@ -395,7 +395,7 @@ services:
   # `gluetun` hostname.
   # ═══════════════════════════════════════════════════════════════════════════
   radarr:
-    image: lscr.io/linuxserver/radarr:7.0.3
+    image: lscr.io/linuxserver/radarr:7.1.2
     container_name: radarr
     <<: *lsio-security
     environment:

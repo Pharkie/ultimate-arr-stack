@@ -163,7 +163,7 @@ services:
   # Access: uptime.lan | NAS_IP:3001 (LAN-only, use WireGuard for remote)
   # ═══════════════════════════════════════════════════════════════════════════
   uptime-kuma:
-    image: louislam/uptime-kuma:2.5.13
+    image: louislam/uptime-kuma:2.5.14
     container_name: uptime-kuma
     <<: *default-security
     cap_add:
@@ -226,7 +226,7 @@ services:
   # Access: beszel.lan | NAS_IP:8090 (LAN-only, use WireGuard for remote)
   # ═══════════════════════════════════════════════════════════════════════════
   beszel:
-    image: henrygd/beszel:0.21
+    image: henrygd/beszel:0.22
     container_name: beszel
     <<: *default-security
     cap_add:
@@ -253,7 +253,7 @@ services:
       start_period: 30s
 
   beszel-agent:
-    image: henrygd/beszel-agent:0.21
+    image: henrygd/beszel-agent:0.22
     container_name: beszel-agent
     <<: *default-security
     restart: always
