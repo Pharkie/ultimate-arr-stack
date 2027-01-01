@@ -117,4 +117,32 @@ test.describe('Networking', () => {
       }
     });
   }
+
+  // vpn-services.yml is each install's own copy, so one made before the limit
+  // existed still works and has none. The paths match the sign-in rule but are
+  // not real, so no app sees a failed login.
+  for (const [app, signIn, ordinary] of [
+    ['jellyfin', '/Users/AuthenticateLimitTest', '/System/Info/Public'],
+    ['seerr', '/api/v1/auth/limit-test', '/api/v1/status'],
+  ]) {
+    test(`${app} limits sign-ins from the internet`, async ({ request }) => {
+      test.skip(!TRAEFIK_LAN_IP, 'TRAEFIK_LAN_IP not set');
+      requireStackReachable(test.skip);
+      let routes = '';
+      try {
+        routes = docker(['exec', 'traefik', 'cat', '/dynamic/vpn-services.yml']);
+      } catch {
+        test.skip(true, 'no vpn-services.yml: remote access is not set up here');
+      }
+      const host = routes.match(new RegExp(`Host\\(\`(${app}\\.[^\`]+)\`\\)`))?.[1];
+      test.skip(!host, `${app} is not published to the internet here`);
+
+      const base = `http://${TRAEFIK_LAN_IP}`;
+      const headers = { Host: host! };
+      let status = 0;
+      for (let i = 0; i < 6; i++) status = (await request.post(base + signIn, { headers })).status();
+      expect(status, `the sixth try should be refused; see UPGRADING.md, "sign-in-limit"`).toBe(429);
+      expect((await request.get(base + ordinary, { headers })).status(), 'the limit must not touch anything else').toBe(200);
+    });
+  }
 });

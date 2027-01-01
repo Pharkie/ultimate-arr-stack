@@ -79,6 +79,18 @@ git checkout v1.7.23
 
 Keep reading this page on GitHub, because the copy on your NAS changes with each checkout. At v1.9.0, run `git checkout main` and carry on with the steps for v1.9.0 or later.
 
+### v1.23.0 → next release
+
+**Only if you use the Cloudflare tunnel:** nothing limited how often a stranger could guess a Jellyfin or Seerr password. The limit is in `vpn-services.yml.example`, and your own copy doesn't change when you pull, so add it. First check your `traefik/traefik.yml` has the `forwardedHeaders` lines from v1.23.0 below.
+
+If you only ever changed the domain in `vpn-services.yml`, make it again with yours in place of `example.com`:
+
+```bash
+sed 's/yourdomain\.com/example.com/g' traefik/dynamic/vpn-services.yml.example > traefik/dynamic/vpn-services.yml
+```
+
+If you added routes of your own, copy `jellyfin-sign-in`, `seerr-sign-in` and `sign-in-limit` across from the example instead. Traefik picks up either by itself.
+
 ### v1.22.2 → v1.23.0
 
 Many fixes, and no app changes version. Nearly every container restarts, so DNS and downloads drop for a minute or two.

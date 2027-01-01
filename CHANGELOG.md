@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Traefik limits how often a stranger can guess a Jellyfin or Seerr password.** Over the Cloudflare tunnel, each address gets five tries, then one a minute. There was no limit before, and `ARCHITECTURE.md` wrongly said Cloudflare had one. Your own `vpn-services.yml` needs the new lines: see [UPGRADING.md](docs/UPGRADING.md).
+
 ## [1.23.0] - 2026-12-23
 
 A full review of the repo, and the first time a new install was tested from start to finish: on a clean Debian 13 machine, following the guide. It found seven faults that each stopped a new install, or broke a restore or requests, and they're fixed. Every pull request now tries a fresh install, so they stay fixed.

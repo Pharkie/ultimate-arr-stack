@@ -7,6 +7,8 @@
 # - Sonarr, Radarr, Prowlarr, qBittorrent, Bazarr, Pi-hole
 # - These have weak default auth ("Disabled for Local" / "Bypass localhost")
 # - Use Seerr for remote media requests instead
+#
+# Put your domain in every rule below: see docs/REMOTE-ACCESS.md.
 
 http:
   routers:
@@ -20,6 +22,25 @@ http:
       rule: "Host(`seerr.yourdomain.com`)"
       entryPoints:
         - web
+      service: seerr
+
+    # Signing in, which anyone on the internet can try, goes through
+    # sign-in-limit below. Everything else, streaming included, doesn't.
+    # Traefik picks the longest rule, so these win over the two above.
+    jellyfin-sign-in:
+      rule: "Host(`jellyfin.yourdomain.com`) && Method(`POST`) && PathRegexp(`(?i)/users/+(authenticate|forgotpassword)`)"
+      entryPoints:
+        - web
+      middlewares:
+        - sign-in-limit
+      service: jellyfin
+
+    seerr-sign-in:
+      rule: "Host(`seerr.yourdomain.com`) && Method(`POST`) && PathRegexp(`(?i)/api/v1/+auth/`)"
+      entryPoints:
+        - web
+      middlewares:
+        - sign-in-limit
       service: seerr
 
     # Legacy redirects (jellyseerr/jellyseer → seerr)
@@ -45,6 +66,23 @@ http:
         regex: "^https?://jellyseer{1,2}[.](.+)"
         replacement: "https://seerr.${1}"
         permanent: true
+
+    # Five tries, then one a minute; a minute without trying gives five again.
+    # "average: 5" looks right but allows about 20 a minute: Traefik forgets a
+    # visitor after one turn's wait (60s / average), and then gives a new burst.
+    sign-in-limit:
+      rateLimit:
+        average: 1
+        period: 1m
+        burst: 5
+        sourceCriterion:
+          ipStrategy:
+            # The visitor's address as the tunnel reports it, which they can't
+            # fake. Needs forwardedHeaders in traefik.yml; without it all
+            # visitors share one limit.
+            depth: 1
+            # One home has billions of IPv6 addresses. Count them as one.
+            ipv6Subnet: 64
 
   services:
     jellyfin:
