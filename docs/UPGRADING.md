@@ -79,7 +79,7 @@ git checkout v1.7.23
 
 Keep reading this page on GitHub, because the copy on your NAS changes with each checkout. At v1.9.0, run `git checkout main` and carry on with the steps for v1.9.0 or later.
 
-### v1.23.0 → next release
+### v1.24.0 → next release
 
 **Only if you use the Cloudflare tunnel:** nothing limited how often a stranger could guess a Jellyfin or Seerr password. The limit is in `vpn-services.yml.example`, and your own copy doesn't change when you pull, so add it. First check your `traefik/traefik.yml` has the `forwardedHeaders` lines from v1.23.0 below.
 
@@ -90,6 +90,12 @@ sed 's/yourdomain\.com/example.com/g' traefik/dynamic/vpn-services.yml.example >
 ```
 
 If you added routes of your own, copy `jellyfin-sign-in`, `seerr-sign-in` and `sign-in-limit` across from the example instead. Traefik picks up either by itself.
+
+### v1.23.0 → v1.24.0
+
+Pull. Nothing to recreate, and nothing changes unless you add a setting.
+
+If your player handles Dolby Vision Profile 5, HDR10+ and DTS 6.1, or you have a quality profile you scored yourself, add the lines you need to `.env` before you next run `configure-apps.sh`. See [If your player isn't the Jellyfin app](APP-CONFIG-QUICK.md#if-your-player-isnt-the-jellyfin-app).
 
 ### v1.22.2 → v1.23.0
 

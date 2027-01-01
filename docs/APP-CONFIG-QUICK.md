@@ -58,9 +58,38 @@ Useful flags and knobs (the full list is in the script's header, `./scripts/conf
 
 - `--only <section>` — run one section (`qbittorrent`, `sabnzbd`, `sonarr`, `radarr`, `prowlarr`, `bazarr`, `seerr`, `pihole`) and touch nothing else.
 - `SUBTITLE_LANGUAGES="en fr"` — what the managed Bazarr profile contains (default `en`). The script owns that one profile's contents; your other profiles are never touched.
+- `CAPABLE_PLAYER=true` and `KEEP_QUALITY_PROFILES="name,name"`, in `.env`: see [below](#if-your-player-isnt-the-jellyfin-app).
 - `API_TIMEOUT` (default 60 s) bounds every request; `BAZARR_SCAN_TIMEOUT` (default 600 s) bounds the one Bazarr write that rescans the whole library.
 
-> **Safe to re-run:** The script checks each setting first and skips anything already configured, so you can run it again after an update or a restore. It leaves your own qBittorrent limits, seeding and encryption settings, and any delay profile you changed, as they are. It does put back what the stack needs: the VPN binding, the blocked file types, the subtitle settings, and the scores and conditions of the custom formats it adds.
+> **Safe to re-run:** The script checks each setting first and skips anything already configured, so you can run it again after an update or a restore. It leaves your own qBittorrent limits, seeding and encryption settings, and any delay profile you changed, as they are. It does put back what the stack needs: the VPN binding, the blocked file types, the subtitle settings, and the scores and conditions of the custom formats it adds. It sets those scores in every quality profile, including ones you made, unless you name a profile in `KEEP_QUALITY_PROFILES`.
+
+### If your player isn't the Jellyfin app
+
+The script assumes you watch on the Jellyfin app for Android TV, so it makes Sonarr and Radarr refuse formats that app can't play. Two lines in `.env` change that. Both are off unless you add them.
+
+```bash
+CAPABLE_PLAYER=true
+KEEP_QUALITY_PROFILES="My 4K profile,Kids"
+```
+
+**`CAPABLE_PLAYER=true`** is for a player that handles Dolby Vision Profile 5, HDR10+ and DTS 6.1, as an mpv-based Jellyfin client can. Play a file of each first. It changes three scores, in both apps:
+
+| Custom format | Default | With `CAPABLE_PLAYER=true` |
+|---|---|---|
+| `DV (Profile 5)` | `-1000`, refused | `100`: better than plain HDR10, not as good as 8.1 (`500`) |
+| `HDR10+ (no DV)` | `-1000`, refused | `0` |
+| `DTS 6.1` | `-1000`, refused | `0` |
+
+`check-playback-formats.sh` reads the same line, and stops reporting or replacing those files. Radarr still refuses 4K remuxes, because that rule is about network speed as well as formats.
+
+**`KEEP_QUALITY_PROFILES`** names quality profiles the script leaves exactly as you set them, in Sonarr and Radarr. Use it for a profile you scored yourself, such as one that takes 4K remuxes. Keep the quotes. New custom formats get no score there, so add any you want by hand.
+
+Check with a dry run, then run it. It says which profiles it leaves alone, and if it can't find a name:
+
+```bash
+./scripts/configure-apps.sh --only sonarr --dry-run
+./scripts/configure-apps.sh --only radarr --dry-run
+```
 
 **What the script configures:**
 

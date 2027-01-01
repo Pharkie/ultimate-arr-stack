@@ -160,7 +160,7 @@ case "$*" in
 esac
 SH
     chmod +x "$BIN"/*
-    unset QBIT_USERNAME QBIT_PASSWORD HA_WEBHOOK_URL
+    unset QBIT_USERNAME QBIT_PASSWORD HA_WEBHOOK_URL CAPABLE_PLAYER KEEP_QUALITY_PROFILES
 }
 CORE="gluetun qbittorrent sonarr radarr prowlarr"
 
@@ -181,6 +181,28 @@ run_script() { cd "$BATS_TEST_TMPDIR" && PATH="$BIN:$PATH" run bash "$ROOT/scrip
     refute_output 0
     run grep -x 'EXAMPLE PASSWORD' "$STDIN"
     assert_success
+}
+
+@test "CAPABLE_PLAYER comes from .env; anything but true or false stops the run" {
+    fake_nas $CORE
+    run_script --only radarr
+    refute_output --partial "CAPABLE_PLAYER"
+    echo 'CAPABLE_PLAYER=true  # Plezy' >> "$ROOT/.env"
+    run_script --only radarr
+    assert_output --partial "CAPABLE_PLAYER: Dolby Vision Profile 5, HDR10+ and DTS 6.1 are not refused"
+    echo 'CAPABLE_PLAYER=yes' >> "$ROOT/.env"
+    : > "$ARGS"
+    run_script --only radarr
+    assert_failure
+    assert_output --partial "ERROR: CAPABLE_PLAYER must be true or false, got 'yes'"
+    [ ! -s "$ARGS" ]
+}
+
+@test "KEEP_QUALITY_PROFILES comes from .env, quotes and all" {
+    fake_nas $CORE
+    echo 'KEEP_QUALITY_PROFILES="My 4K rips"' >> "$ROOT/.env"
+    run_script --only radarr
+    assert_output --partial "no quality profile called 'My 4K rips' here to leave alone"
 }
 
 @test "without python3 the script stops and says so" {

@@ -35,6 +35,13 @@
 #   HA_WEBHOOK_URL     The Home Assistant webhook Bazarr's notifications are
 #                      pointed at (docs/HOME-ASSISTANT.md). Read from .env
 #                      when unset; with neither, they are left alone.
+#   CAPABLE_PLAYER     true when your player handles Dolby Vision Profile 5,
+#                      HDR10+ and DTS 6.1, which the Jellyfin app for Android TV
+#                      doesn't. Sonarr and Radarr then stop refusing them. Read
+#                      from .env when unset (default false).
+#   KEEP_QUALITY_PROFILES  Sonarr and Radarr quality profiles to leave exactly as
+#                      you set them, by name, separated by commas. Read from .env
+#                      when unset (default none).
 #   API_TIMEOUT        Seconds any one API request may take (default 60).
 #   BAZARR_SCAN_TIMEOUT  For the Bazarr language-profile write, which rescans
 #                      the whole library inside the request (default 600).
@@ -157,6 +164,16 @@ done
 # Prerequisites
 # ============================================
 
+# Environment, else .env. Anything but true or false stops the run: a typo read
+# as "false" would put the refusals back in every profile.
+if [[ -z "${CAPABLE_PLAYER:-}" ]]; then CAPABLE_PLAYER=$(env_value CAPABLE_PLAYER); fi
+case "$CAPABLE_PLAYER" in
+    true|false|"") ;;
+    *) echo "ERROR: CAPABLE_PLAYER must be true or false, got '${CAPABLE_PLAYER}'"; exit 1 ;;
+esac
+# shellcheck disable=SC2034  # read by profile_ids_to_score() in lib/configure-helpers.sh
+if [[ -z "${KEEP_QUALITY_PROFILES:-}" ]]; then KEEP_QUALITY_PROFILES=$(env_value KEEP_QUALITY_PROFILES); fi
+
 echo "=== Arr-Stack App Configuration ==="
 echo ""
 
@@ -180,6 +197,9 @@ if [[ -z "$NAS_IP" ]]; then
     exit 1
 fi
 log "NAS IP: $NAS_IP"
+if [[ "$CAPABLE_PLAYER" == "true" ]]; then
+    log "CAPABLE_PLAYER: Dolby Vision Profile 5, HDR10+ and DTS 6.1 are not refused"
+fi
 
 if $DRY_RUN; then
     log "DRY RUN — no changes will be made"

@@ -482,8 +482,46 @@ REMUX_P7_TITLE_RE='^(?!.*\b(hybrid|p8|dvp8|for[ .\-_]?lg[ .\-_]?tvs?)\b).*\b(bd)
 # re-downloads. check-playback-formats.sh finds those files instead.
 DTS_61_TITLE_RE='(?<!\[)\bdts([ .\-_]?(hd|ma|es))*[ .\-_]?6[ .]1\b|(?<!\[)\bdts[ .\-_]?es\b'
 
+# The ids of the quality profiles this script may score: all of them, less the
+# ones named in KEEP_QUALITY_PROFILES (comma-separated), which are yours. Fails
+# when the list can't be read or is empty; prints nothing when every profile is
+# kept.
+#
+# Usage: ids=$(profile_ids_to_score "$profiles_json")
+profile_ids_to_score() {
+    KEEP="${KEEP_QUALITY_PROFILES:-}" json_extract "$1" "
+import os
+keep = {n.strip() for n in os.environ['KEEP'].split(',')} - {''}
+for p in data:
+    if p.get('name') not in keep:
+        print(p['id'])
+sys.exit(0 if data else 1)"
+}
+
+# Say which profiles KEEP_QUALITY_PROFILES leaves alone in this app. A name
+# found nowhere is said too: misspelt, it protects nothing.
+#
+# Usage: report_kept_profiles "$BASE" "$AUTH" "Radarr"
+report_kept_profiles() {
+    local BASE="$1" AUTH="$2" name="$3"
+    [[ -n "${KEEP_QUALITY_PROFILES:-}" ]] || return 0
+
+    local profiles line
+    profiles=$(api_get "${BASE}/api/v3/qualityprofile" "$AUTH") || return 0
+    KEEP="$KEEP_QUALITY_PROFILES" json_extract "$profiles" "
+import os
+have = {p.get('name') for p in data}
+for n in dict.fromkeys(n.strip() for n in os.environ['KEEP'].split(',')):
+    if n in have:
+        print(f\"quality profile '{n}' left as you set it\")
+    elif n:
+        print(f\"no quality profile called '{n}' here to leave alone\")" | while IFS= read -r line; do
+        info "- ${name}: ${line}"
+    done
+}
+
 # Ensure a custom format exists, with these conditions, and is scored in
-# every quality profile.
+# every quality profile not named in KEEP_QUALITY_PROFILES.
 #
 # Usage:
 #   ensure_custom_format "$BASE" "$AUTH" "Sonarr" "Reject ISO" -10000 "$specs_json"
@@ -554,10 +592,7 @@ if norm(cf.get('specifications') or []) != norm(want):
 
     local profiles profile_ids
     profiles=$(api_get "${BASE}/api/v3/qualityprofile" "$AUTH") || true
-    profile_ids=$(json_extract "$profiles" "
-for p in data:
-    print(p['id'])")
-    if [[ -z "$profile_ids" ]]; then
+    if ! profile_ids=$(profile_ids_to_score "$profiles"); then
         fail "${name}: score ${cf_name} (could not read its quality profiles)"
         return
     fi
@@ -589,7 +624,7 @@ print(json.dumps(data))")
 }
 
 # Raise every quality profile's "Upgrade Until Custom Format Score" to at
-# least the given score.
+# least the given score, except those named in KEEP_QUALITY_PROFILES.
 #
 # Usage:
 #   ensure_cutoff_format_score "$BASE" "$AUTH" "Sonarr" 500
@@ -601,10 +636,7 @@ ensure_cutoff_format_score() {
 
     local profiles profile_ids
     profiles=$(api_get "${BASE}/api/v3/qualityprofile" "$AUTH") || true
-    profile_ids=$(json_extract "$profiles" "
-for p in data:
-    print(p['id'])")
-    if [[ -z "$profile_ids" ]]; then
+    if ! profile_ids=$(profile_ids_to_score "$profiles"); then
         fail "${name}: upgrade until custom format score ${cutoff} (could not read its quality profiles)"
         return
     fi
@@ -1060,6 +1092,8 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
         fi
     fi
 
+    report_kept_profiles "$BASE" "$AUTH" "$name"
+
     # --- Custom Format: Reject ISO ---
     ensure_custom_format "$BASE" "$AUTH" "$name" "Reject ISO" -10000 \
         '[{"name":"ISO","implementation":"ReleaseTitleSpecification","negate":false,"required":true,"fields":[{"name":"value","value":"\\.iso$"}]}]'
@@ -1095,8 +1129,17 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     local disc_no='{"name":"Not a disc source","implementation":"ReleaseTitleSpecification","negate":true,"required":true,"fields":[{"name":"value","value":"\\b(blu-?ray|remux|bdrip|bdremux)\\b"}]}'
     local remux_p7_no="{\"name\":\"Not a Profile 7 remux\",\"implementation\":\"ReleaseTitleSpecification\",\"negate\":true,\"required\":true,\"fields\":[{\"name\":\"value\",\"value\":\"${REMUX_P7_TITLE_RE//\\/\\\\}\"}]}"
 
-    local dv81_score=500
-    ensure_custom_format "$BASE" "$AUTH" "$name" "DV (Profile 5)" -1000 \
+    # CAPABLE_PLAYER=true says the player handles Profile 5, HDR10+ and DTS 6.1
+    # (an mpv-based Jellyfin client on a Dolby Vision box does), so none of the
+    # three is refused. Profile 5 then scores above plain HDR10, because it
+    # plays as Dolby Vision, and below 8.1, which any other player can show
+    # too. The other two score 0: no reason to refuse them or to seek them.
+    # The formats stay, so switching back only changes their scores.
+    local dv81_score=500 dv5_score=-1000 hdr10p_score=-1000 dts61_score=-1000
+    if [[ "${CAPABLE_PLAYER:-}" == "true" ]]; then
+        dv5_score=100 hdr10p_score=0 dts61_score=0
+    fi
+    ensure_custom_format "$BASE" "$AUTH" "$name" "DV (Profile 5)" "$dv5_score" \
         "[${dv_token},${hdr_no},${disc_no}]"
     ensure_custom_format "$BASE" "$AUTH" "$name" "DV HDR10 (Profile 8.1)" "$dv81_score" \
         "[${dv_token},${hdr_yes},${remux_p7_no}]"
@@ -1118,7 +1161,7 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     # the 68 and one HDR10 file (an Amazon WEBRip re-encode), and nothing else.
     local dv_no='{"name":"No Dolby Vision","implementation":"ReleaseTitleSpecification","negate":true,"required":true,"fields":[{"name":"value","value":"\\b(dv|dovi|dolby[ .\\-_]?vision)\\b"}]}'
     local hdr10p_yes="{\"name\":\"HDR10+\",\"implementation\":\"ReleaseTitleSpecification\",\"negate\":false,\"required\":true,\"fields\":[{\"name\":\"value\",\"value\":\"${HDR10PLUS_TITLE_RE//\\/\\\\}\"}]}"
-    ensure_custom_format "$BASE" "$AUTH" "$name" "HDR10+ (no DV)" -1000 \
+    ensure_custom_format "$BASE" "$AUTH" "$name" "HDR10+ (no DV)" "$hdr10p_score" \
         "[${hdr10p_yes},${dv_no}]"
 
     # --- Custom Format: DTS 6.1 ---
@@ -1130,7 +1173,7 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     # played. With minFormatScore at 0 the -1000 refuses the release, and the
     # next one is taken: for that film, a DD 5.1 encode of the same disc.
     local dts61="{\"name\":\"DTS 6.1\",\"implementation\":\"ReleaseTitleSpecification\",\"negate\":false,\"required\":true,\"fields\":[{\"name\":\"value\",\"value\":\"${DTS_61_TITLE_RE//\\/\\\\}\"}]}"
-    ensure_custom_format "$BASE" "$AUTH" "$name" "DTS 6.1" -1000 \
+    ensure_custom_format "$BASE" "$AUTH" "$name" "DTS 6.1" "$dts61_score" \
         "[${dts61}]"
 
     # --- Custom Format: foreign dub ahead of the English track ---
@@ -1192,6 +1235,10 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     # for the same reason, so it goes in by Manual Import, which replaces
     # the remux and deletes it.
     #
+    # CAPABLE_PLAYER doesn't lift this one: it says what the player can decode,
+    # not what its network port can carry. To take 4K remuxes, make a profile
+    # for them and name it in KEEP_QUALITY_PROFILES.
+    #
     # Radarr only. Sonarr's Bluray-2160p Remux needs a Source condition in
     # place of Radarr's Quality Modifier.
     if [[ "$name" == "Radarr" ]]; then
@@ -1216,8 +1263,8 @@ print(str(xbmc[0].get('enable', False)).lower() if xbmc else 'false')")
     # Vision score is the lever that works.
     #
     # It can't loop. An upgrade must raise the score, and the only formats
-    # scored above 0 are 8.1 and the repack formats below, which score less
-    # than 8.1 does. So a file climbs at most a few steps, and an 8.1 file sits
+    # scored above 0 are 8.1, the repack formats below and, with
+    # CAPABLE_PLAYER, Profile 5, which all score less than 8.1 does. So a file climbs at most a few steps, and an 8.1 file sits
     # at the cutoff and stays there. A file scores at least what its release
     # did (the formats match the stored release title as well as the file
     # name), so importing never drops it back below a release it came from.
