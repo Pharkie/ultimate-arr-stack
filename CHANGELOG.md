@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Traefik limits how often a stranger can guess a Jellyfin or Seerr password.** Over the Cloudflare tunnel, each address gets five tries, then one a minute. There was no limit before, and `ARCHITECTURE.md` wrongly said Cloudflare had one. Your own `vpn-services.yml` needs the new lines: see [UPGRADING.md](docs/UPGRADING.md).
+
 ## [1.24.0] - 2027-01-01
 
 Two optional settings for people who don't watch on the Jellyfin app for Android TV. Without them nothing changes.

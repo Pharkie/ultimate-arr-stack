@@ -190,4 +190,4 @@ Additional requirements:
 
 **Named volumes:** Data persists across container updates. Easy to backup with the included script.
 
-**No fail2ban:** External access goes through Cloudflare Tunnel, which handles rate limiting and bot protection at the edge. LAN services aren't exposed to the internet. Services with auth (qBittorrent, Pi-hole, Traefik dashboard) have their own brute-force protections. fail2ban would add complexity with no practical benefit.
+**No fail2ban:** Only Jellyfin, Seerr and the Traefik dashboard can be reached from the internet, through the Cloudflare Tunnel. Cloudflare filters known attacks, but doesn't limit password guesses unless you add a rule there, so Traefik limits sign-ins to Jellyfin and Seerr (`sign-in-limit` in `vpn-services.yml`). The dashboard has only its password, so make it a long one.

@@ -93,15 +93,13 @@ cp traefik/traefik.yml.example traefik/traefik.yml
 cp traefik/dynamic/vpn-services.yml.example traefik/dynamic/vpn-services.yml
 ```
 
-Edit `traefik/dynamic/vpn-services.yml` and replace the Host rules:
+Put your domain into every rule in `traefik/dynamic/vpn-services.yml` (change `example.com` to yours):
 
-```yaml
-# Replace yourdomain.com with your actual domain
-jellyfin:
-  rule: "Host(`jellyfin.yourdomain.com`)"  # ← your domain
-seerr:
-  rule: "Host(`seerr.yourdomain.com`)"  # ← your domain
+```bash
+sed -i 's/yourdomain\.com/example.com/g' traefik/dynamic/vpn-services.yml
 ```
+
+The file also limits password guessing. Each address gets five tries at signing in to Jellyfin or Seerr, then one a minute. After a minute without trying, it gets five again. Devices at home that use the `.lan` or IP addresses aren't limited.
 
 > **Note:** The `.yml` files are gitignored. Your customized configs won't be overwritten when you `git pull` updates.
 
