@@ -254,6 +254,8 @@ It reports two formats, the two that failed in the Jellyfin Android TV client on
 - **Dolby Vision Profile 5** (mediainfo `DV`: Dolby Vision with no HDR10 base layer). The picture is green and magenta. The file scores `-1000` on the `DV (Profile 5)` format through its `[DV]` name, so any release of the same quality without it counts as an upgrade, and `--apply` queues the search that finds one. Netflix and Disney+ publish 4K only as Profile 5, so for their shows the search often takes nothing, because a 1080p release isn't an upgrade. The file is then reported again the next week: pick a 1080p release from its interactive search.
 - **DTS with a 6.1 track** (DTS-ES, DTS-HD MA 6.1). The client passes DTS through as the core, and a 6.1 core stopped at 0 ms. The `DTS 6.1` format reads release titles only, so the file still scores 0 and a search would take nothing. Replace it from the interactive search.
 
+If your player handles both, put `CAPABLE_PLAYER=true` in `.env` and the check reports and searches for neither ([details](APP-CONFIG-QUICK.md#if-your-player-isnt-the-jellyfin-app)). Cron needs no change: the script reads `.env` itself.
+
 Files with no mediainfo yet are counted but not judged.
 
 These play, but not at their best, so they are not reported. Each was tested on a Fire TV Cube 3rd gen with the Jellyfin Android TV client 0.19.10:
